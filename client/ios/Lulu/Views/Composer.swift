@@ -12,27 +12,28 @@ struct Composer: View {
     let placeholder: String
     var focused: FocusState<Bool>.Binding
     let onSend: () -> Void
-    let onVoiceConversation: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var listening = false
     @State private var showPreparation = false
-    private enum VoiceTarget { case send, text, cancel, conversation }
-    private let voiceRadius: CGFloat = 104
+    private enum VoiceTarget { case send, text, cancel }
+    @Namespace private var inputSpace
+    @State private var inputFrame = CGRect.zero
+    @State private var microphoneFrame = CGRect.zero
     @State private var voiceTarget: VoiceTarget = .send
     @State private var notice: String?
     @State private var noticeTask: Task<Void, Never>?
 
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var showSend: Bool { canSend && !listening }
     private var tapRecording: Bool { !listening && (transcription.starting || transcription.recording) }
 
     private var voiceHint: String? {
         if listening {
-            if voiceTarget == .cancel { return "松手取消" }
-            if voiceTarget == .conversation { return "松手进入语音对话" }
-            if let error = transcription.error { return error }
-            if transcription.recording { return voiceTarget == .text ? "松手转文字" : "松开发送" }
+            switch voiceTarget {
+            case .send: return "松开发送"
+            case .text: return "松手转文字"
+            case .cancel: return "松手取消"
+            }
         }
         if transcription.starting { return showPreparation ? "正在准备录音…" : nil }
         if transcription.recording { return "轻点停止并转写" }
@@ -49,20 +50,24 @@ struct Composer: View {
                     .accessibilityLabel(placeholder)
                     .padding(.leading, 18)
                     .padding(.vertical, 13)
-                    .opacity(listening ? 0 : 1)
                     .overlay(alignment: .leading) {
-                        if listening || draft.isEmpty {
-                            HStack(spacing: 6) {
-                                Text(listening ? (voiceTarget == .text && transcription.recording ? "松手放入输入框" : "滑动转文字") : placeholder)
-                                if listening { Image(systemName: "arrow.left") }
+                        if draft.isEmpty {
+                            Group {
+                                if transcription.recording {
+                                    RecordingWaveform(levels: transcription.levels)
+                                        .frame(height: 28)
+                                } else {
+                                    Text(placeholder)
+                                        .font(.body)
+                                        .foregroundStyle(.tertiary)
+                                }
                             }
-                                .font(.body)
-                                .foregroundStyle(.tertiary)
-                                .padding(.leading, 18)
-                                .allowsHitTesting(false)
+                            .padding(.leading, 18)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                         }
                     }
-                if showSend {
+                if canSend {
                     Button(action: onSend) {
                         Image(systemName: "arrow.up")
                             .font(.subheadline.weight(.bold))
@@ -79,14 +84,25 @@ struct Composer: View {
                     .accessibilityLabel(busy ? "追加" : "发送")
                 }
             }
-            .padding(.trailing, showSend ? 0 : 14)
-            .frame(minHeight: 48, maxHeight: listening ? 48 : nil)
+            .padding(.trailing, canSend ? 0 : 14)
+            .frame(minHeight: 48)
             .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24, style: .continuous))
-            .scaleEffect(x: 1, y: voiceTarget == .text ? 1.05 : 1, anchor: .center)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: showSend)
-            if listening { Color.clear.frame(width: 52, height: 1) }
+            .overlay {
+                if listening && voiceTarget == .text {
+                    RoundedRectangle(cornerRadius: 24)
+                        .strokeBorder(Color.accentColor, lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(inputSpace)) } action: { inputFrame = $0 }
+            .allowsHitTesting(!listening)
+            .accessibilityHidden(listening)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: canSend)
             microphone
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(inputSpace)) } action: { microphoneFrame = $0 }
         }
+        .coordinateSpace(name: inputSpace)
         .padding(.horizontal, 16)
         .padding(.bottom, 4)
         .overlay(alignment: .top) {
@@ -101,20 +117,15 @@ struct Composer: View {
                     .transition(.opacity)
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            if listening {
-                conversationOption
-                    .padding(.trailing, 16)
-                    .offset(y: -(voiceRadius + 8))
-                    .allowsHitTesting(false)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-            }
-        }
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: listening)
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: voiceTarget)
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: notice)
         .onChange(of: transcription.error) { _, error in
-            if let error { showNotice(error) }
+            if let error {
+                listening = false
+                voiceTarget = .send
+                showNotice(error)
+            }
         }
         .task(id: transcription.starting) {
             showPreparation = false
@@ -150,7 +161,7 @@ struct Composer: View {
         .foregroundStyle(listening || tapRecording ? .primary : .secondary)
         .frame(width: 48, height: 48)
         .glassEffect(.regular, in: .circle)
-        .scaleEffect(listening ? 1.08 : 1)
+        .accessibilityHidden(true)
         .overlay {
             VoiceInteraction(
                 isEnabled: !transcription.processing,
@@ -166,7 +177,9 @@ struct Composer: View {
 
     private func toggleTranscription() {
         guard !listening, !transcription.processing else { return }
-        if tapRecording {
+        if transcription.starting {
+            transcription.cancel()
+        } else if tapRecording {
             transcription.finish { text in onTranscribed(text, false) }
         } else {
             startTranscription()
@@ -174,7 +187,7 @@ struct Composer: View {
     }
 
     private func beginListening() {
-        guard !tapRecording else { return }
+        guard !tapRecording, !transcription.processing else { return }
         listening = true
         startTranscription()
     }
@@ -183,29 +196,25 @@ struct Composer: View {
         noticeTask?.cancel()
         notice = nil
         showPreparation = false
-        focused.wrappedValue = false
         transcription.start(store)
     }
 
-    private func updateListening(_ translation: CGSize) {
+    private func updateListening(_ location: CGPoint) {
         guard listening else { return }
-        let next = target(for: translation)
+        let next = target(at: location)
         guard next != voiceTarget else { return }
         voiceTarget = next
-        if next != .send {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        }
+        UISelectionFeedbackGenerator().selectionChanged()
     }
 
-    private func finishListening(_ translation: CGSize) {
+    private func finishListening(_ location: CGPoint) {
         guard listening else { return }
-        switch target(for: translation) {
+        switch target(at: location) {
         case .send:
             transcription.finish { text in onTranscribed(text, true) }
         case .text:
             transcription.finish { text in onTranscribed(text, false) }
         case .cancel: transcription.cancel(); showNotice("已取消")
-        case .conversation: transcription.cancel(); notice = nil; onVoiceConversation()
         }
         listening = false
         voiceTarget = .send
@@ -228,21 +237,12 @@ struct Composer: View {
         notice = nil
     }
 
-    private func target(for translation: CGSize) -> VoiceTarget {
-        let x = translation.width, y = translation.height
-        if hypot(x, y + voiceRadius) < 32 { return .conversation }
-        if x < -77 && abs(y) < 30 { return .text }
-        return hypot(x, y) <= 30 ? .send : .cancel
-    }
-
-    private var conversationOption: some View {
-        Image(systemName: "phone.fill")
-            .font(.system(size: 19, weight: .medium))
-            .foregroundStyle(.secondary)
-            .frame(width: 48, height: 48)
-            .glassEffect(.regular, in: .circle)
-            .scaleEffect(voiceTarget == .conversation ? 1.1 : 1)
-            .accessibilityLabel("语音对话")
+    private func target(at location: CGPoint) -> VoiceTarget {
+        let point = CGPoint(x: microphoneFrame.minX + location.x, y: microphoneFrame.minY + location.y)
+        let circle = Circle().path(in: microphoneFrame)
+        if circle.contains(point) { return .send }
+        let input = RoundedRectangle(cornerRadius: 24).path(in: inputFrame)
+        return input.contains(point) ? .text : .cancel
     }
 }
 
@@ -251,8 +251,8 @@ private struct VoiceInteraction: UIViewRepresentable {
     let isTapRecording: Bool
     let onTap: () -> Void
     let onHold: () -> Void
-    let onDrag: (CGSize) -> Void
-    let onRelease: (CGSize) -> Void
+    let onDrag: (CGPoint) -> Void
+    let onRelease: (CGPoint) -> Void
     let onCancel: () -> Void
 
     func makeUIView(context: Context) -> Surface {
@@ -264,12 +264,11 @@ private struct VoiceInteraction: UIViewRepresentable {
         view.isUserInteractionEnabled = isEnabled
         view.accessibilityTraits = isEnabled ? .button : [.button, .notEnabled]
         view.accessibilityLabel = isTapRecording ? "停止录音并转写" : "语音输入"
-        view.accessibilityHint = isTapRecording ? nil : "轻点开始录音，长按展开语音选项"
+        view.accessibilityHint = isTapRecording ? nil : "轻点开始录音，按住可直接发送"
     }
 
     final class Surface: UIView {
         var interaction: VoiceInteraction
-        private var start = CGPoint.zero
         private let impact = UIImpactFeedbackGenerator(style: .medium)
 
         init(_ interaction: VoiceInteraction) {
@@ -308,17 +307,16 @@ private struct VoiceInteraction: UIViewRepresentable {
         }
 
         @objc private func held(_ gesture: UILongPressGestureRecognizer) {
-            let point = gesture.location(in: nil)
-            let translation = CGSize(width: point.x - start.x, height: point.y - start.y)
+            let point = gesture.location(in: self)
             switch gesture.state {
             case .began:
                 guard interaction.isEnabled else { return }
-                start = point
                 interaction.onHold()
+                interaction.onDrag(point)
             case .changed:
-                interaction.onDrag(translation)
+                interaction.onDrag(point)
             case .ended:
-                interaction.onRelease(translation)
+                interaction.onRelease(point)
             case .cancelled, .failed:
                 interaction.onCancel()
             default:
@@ -334,14 +332,5 @@ private final class TouchDownTapGestureRecognizer: UITapGestureRecognizer {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         onTouchDown?()
         super.touchesBegan(touches, with: event)
-    }
-}
-
-extension View {
-    func composerChrome() -> some View {
-        frame(minHeight: 48)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24, style: .continuous))
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
     }
 }

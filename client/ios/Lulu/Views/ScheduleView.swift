@@ -180,7 +180,7 @@ struct ScheduleView: View {
                 Section {
                     ForEach(entries) { entry in row(entry) }
                 } footer: {
-                    Text("在对话里让 bot 定时做事，任务会出现在这里。")
+                    Text("在对话里让 lulu 定时做事，任务会出现在这里。")
                 }
             }
             .overlay { if entries.isEmpty { ContentUnavailableView("暂无定时任务", systemImage: "clock") } }
