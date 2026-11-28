@@ -20,7 +20,7 @@ struct AssetsView: View {
                 if items.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("资产").font(.largeTitle.weight(.bold))
-                        Text("bot 发来的文件卡片，右滑就能收进这里。").font(.title3).foregroundStyle(.secondary)
+                        Text("lulu 发来的文件卡片，右滑就能收进这里。").font(.title3).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 8)

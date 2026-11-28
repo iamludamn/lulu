@@ -52,16 +52,28 @@ struct PanelView: View {
     }
 
     private var composer: some View {
-        Button(action: onCompose) {
-            Text("给 \(botName) 发消息")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 13)
-                .contentShape(Rectangle())
+        HStack(spacing: 8) {
+            Button(action: onCompose) {
+                Text("给 \(botName) 发消息")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .padding(.horizontal, 18)
+                    .contentShape(Rectangle())
+            }
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24, style: .continuous))
+            Button { onDraft("帮我在视图里加一个组件：") } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 48, height: 48)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .contentShape(.circle)
+            }
+            .accessibilityLabel("添加组件")
         }
         .buttonStyle(.plain)
-        .composerChrome()
+        .padding(.horizontal, 16)
+        .padding(.bottom, 4)
     }
 
     private func rows(_ widgets: [PanelWidget]) -> [[PanelWidget]] {
@@ -79,7 +91,7 @@ struct PanelView: View {
     private var empty: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("你的看板").font(.largeTitle.weight(.bold))
+                Text("视图").font(.largeTitle.weight(.bold))
                 Text("在对话里告诉 \(botName) 想关注什么。它发来的组件卡片，左滑就能放到这里。")
                     .font(.title3)
                     .foregroundStyle(.secondary)
