@@ -16,7 +16,8 @@ test("model config echoes the available effective default when no preference is 
   assert.equal((await chatModelConfig({ getAvailable: async () => [selected] }, {}, undefined)).model, null);
 });
 
-test("an environment override preserves the stored preference in model config", async () => {
+test("an environment override echoes the active override model in model config", async () => {
   const env = { LULU_MODEL: "deepseek/deepseek-flash" };
-  assert.deepEqual(await chatModelConfig(models, env, selected), { model: selected, overridden: true, models: available });
+  assert.deepEqual(await chatModelConfig(models, env, undefined), { model: defaults, overridden: true, models: available });
+  assert.deepEqual(await chatModelConfig(models, env, selected), { model: defaults, overridden: true, models: available });
 });
