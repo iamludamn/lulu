@@ -12,8 +12,6 @@ struct ChatEdgeBackdrop: View {
             Group {
                 if reduceTransparency {
                     Rectangle().fill(Color(uiColor: .systemBackground))
-                } else if edge == .top {
-                    Rectangle().fill(.thickMaterial)
                 } else {
                     Rectangle().fill(.ultraThinMaterial)
                 }
@@ -29,7 +27,7 @@ struct ChatEdgeBackdrop: View {
                     .init(color: .black, location: 1)
                 ], startPoint: edge == .top ? .bottom : .top,
                    endPoint: edge == .top ? .top : .bottom)
-                .opacity(reduceTransparency || edge == .top ? 1 : 0.6)
+                .opacity(reduceTransparency ? 1 : 0.6)
             }
         }
         .allowsHitTesting(false)
