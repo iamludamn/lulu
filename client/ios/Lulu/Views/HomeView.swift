@@ -199,7 +199,9 @@ struct HomeView: View {
                 voiceOpen = true
             } label: {
                 Image(systemName: "phone.fill")
-                    .font(.body.weight(.semibold))
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .scaleEffect(x: -1, y: 1)
                     .frame(width: 44, height: 44)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .contentShape(.circle)
