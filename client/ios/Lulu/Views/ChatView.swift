@@ -15,6 +15,7 @@ struct ChatView: View {
     @Binding var reading: ChatRow?
     let onReaderFrame: (ReaderFrame) -> Void
     @State private var bottomState = ChatBottomState()
+    @State private var scrollPosition = ScrollPosition(edge: .bottom)
     @State private var composerBottom: CGFloat?
     @State private var sent = 0
     @State private var keeping: Set<String> = []
@@ -31,6 +32,12 @@ struct ChatView: View {
 
     private var snapshot: BotStore.Snapshot { store.snapshot }
     private var busy: Bool { snapshot.link == .online && live(of: snapshot.view).busy }
+    private var stopping: Bool {
+        snapshot.requests.contains {
+            if case .abort = $0.command.kind { return $0.state == .sending }
+            return false
+        }
+    }
     private var reconnecting: Bool { snapshot.link == .offline }
 
     var body: some View {
@@ -73,6 +80,12 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity)
                 .background { ChatScrollAnchor(metrics: metrics) }
             }
+            .scrollPosition($scrollPosition)
+            .onScrollGeometryChange(for: ScrollLayout.self) { geometry in
+                ScrollLayout(content: geometry.contentSize, viewport: geometry.containerSize, bottomInset: geometry.contentInsets.bottom)
+            } action: { _, _ in
+                settleLatest()
+            }
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(revealAnchor == nil && bottomState.pinned ? .bottom : nil, for: .sizeChanges)
             .scrollClipDisabled()
@@ -80,6 +93,7 @@ struct ChatView: View {
             .onScrollPhaseChange { _, phase in
                 metrics.dragging = phase == .interacting || phase == .decelerating
                 if phase == .interacting { revealAnchor = nil }
+                if phase == .idle { settleLatest() }
             }
             .onChange(of: composing.wrappedValue) { _, _ in revealAnchor = nil }
             .onChange(of: rows.count > Self.page, initial: true) { _, long in
@@ -91,11 +105,7 @@ struct ChatView: View {
                 if case .failed = current { revealAnchor = nil }
             }
             .onChange(of: sent) {
-                Task {
-                    try? await Task.sleep(for: .milliseconds(60))
-                    guard bottomState.pinned else { return }
-                    proxy.scrollTo(Self.bottom, anchor: .bottom)
-                }
+                settleLatest()
             }
             .overlay(alignment: .bottom) {
                 if bottomState.showJump {
@@ -139,7 +149,23 @@ struct ChatView: View {
         .animation(reduceMotion ? nil : .snappy, value: reconnecting)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if snapshot.halt == nil {
-                Composer(draft: $draft, store: store, transcription: transcription, onTranscribed: transcribed, busy: busy, placeholder: placeholder, focused: composing, onSend: send, onVoiceConversation: onVoiceConversation)
+                VStack(alignment: .leading, spacing: 4) {
+                    if busy {
+                        Button {
+                            store.abort()
+                        } label: {
+                            Label(stopping ? "正在停止…" : "停止生成", systemImage: "stop.fill")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 32)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .disabled(stopping)
+                        .padding(.leading, 16)
+                    }
+                    Composer(draft: $draft, store: store, transcription: transcription, onTranscribed: transcribed, busy: busy, placeholder: placeholder, focused: composing, onSend: send, onVoiceConversation: onVoiceConversation)
+                }
                     .background {
                         GeometryReader { proxy in
                             let bottom = max(containerBottomInset, proxy.safeAreaInsets.bottom)
@@ -158,6 +184,7 @@ struct ChatView: View {
                         metrics.composerTop = frame.minY
                         composerBottom = frame.maxY
                         updateBottomState()
+                        settleLatest()
                     }
             }
         }
@@ -190,6 +217,11 @@ struct ChatView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: sent)
         .sensoryFeedback(.impact(weight: .light), trigger: reading?.id) { _, new in new != nil }
         .sensoryFeedback(.success, trigger: busy) { old, new in old && !new }
+    }
+
+    private func settleLatest() {
+        guard bottomState.pinned, !metrics.dragging, revealAnchor == nil else { return }
+        scrollPosition.scrollTo(edge: .bottom)
     }
 
     private func followLatest() {
@@ -326,7 +358,7 @@ struct ChatView: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("你好，我是 \(bot.name)").font(.largeTitle.weight(.bold))
-                Text("交给我的事，我会记住并替你跟进。").font(.title3).foregroundStyle(.secondary)
+                Text("交给我的事，我会记住并替你跟进。").font(.title3).foregroundStyle(Color.primary.opacity(0.85))
             }
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Self.suggestions, id: \.self) { text in
@@ -344,6 +376,12 @@ struct ChatView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 24)
     }
+}
+
+private struct ScrollLayout: Equatable {
+    let content: CGSize
+    let viewport: CGSize
+    let bottomInset: CGFloat
 }
 
 private struct RevealAnchor: Equatable {

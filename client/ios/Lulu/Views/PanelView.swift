@@ -18,15 +18,13 @@ struct PanelView: View {
 
     private static let ideas = ["今天 18:30 提醒我取快递", "做一份出发前的待办清单"]
 
-    private var visibleWidgets: [PanelWidget] { widgets.filter { $0.pendingChecklistCount != 0 } }
-
     var body: some View {
         ScrollView {
-            if visibleWidgets.isEmpty {
+            if widgets.isEmpty {
                 empty
             } else {
                 LazyVStack(spacing: 12) {
-                    ForEach(rows(visibleWidgets), id: \.first!.id) { row in
+                    ForEach(rows(widgets), id: \.first!.id) { row in
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(row) { widget in
                                 WidgetCard(widget: widget, update: spaceUpdates[widget.id], botId: botId, api: api, onPrompt: onPrompt, onDrop: onDrop, onCheck: { onCheck(widget.id, $0, $1) })
@@ -41,7 +39,7 @@ struct PanelView: View {
                 .padding(.bottom, 32)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
-                .animation(.snappy, value: visibleWidgets.map(\.id))
+                .animation(.snappy, value: widgets.map(\.id))
             }
         }
         .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { ids in
