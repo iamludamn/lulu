@@ -459,7 +459,7 @@ export class BotSession {
         this.#asr.cancel(socket, command.requestId);
         return;
       case "voice.start":
-        return this.#voice.start(socket, command.requestId);
+        return this.#voice.start(socket, command.requestId, command.timeZone);
       case "voice.audio":
         this.#voice.audio(socket, command.audio);
         return;

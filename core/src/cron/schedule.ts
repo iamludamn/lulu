@@ -57,6 +57,32 @@ function instantOf(year: number, month: number, day: number, hour: number, minut
   return guess - offsetOf(guess - offsetOf(guess, clock), clock);
 }
 
+const ONCE_TIME = /^(\d{4}-\d{2}-\d{2})T((?:[01]\d|2[0-3]):[0-5]\d)(:[0-5]\d(?:\.\d{1,3})?)?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/;
+
+export function parseOnceTime(value: string, tz?: string): number | undefined {
+  const match = ONCE_TIME.exec(value);
+  if (match === null) return undefined;
+  const [, date, time, seconds, offset] = match;
+  const wall = Date.parse(`${date}T${time}${seconds ?? ":00"}Z`);
+  if (!Number.isFinite(wall) || !new Date(wall).toISOString().startsWith(date + "T")) return undefined;
+  if (offset !== undefined) return Date.parse(value);
+  if (tz === undefined || !validTimeZone(tz)) return undefined;
+  const [year, month, day] = date.split("-").map(Number);
+  const [hour, minute] = time.split(":").map(Number);
+  const clock = clockIn(tz);
+  const instant = instantOf(year, month, day, hour, minute, clock);
+  const local = zonedOf(instant, clock);
+  if (local.year !== year || local.month !== month || local.day !== day || local.hour !== hour || local.minute !== minute) return undefined;
+  return instant + (wall - Math.floor(wall / 60_000) * 60_000);
+}
+
+export function formatLocalTime(at: number, tz: string): string {
+  const clock = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: tz, dateStyle: "short", timeStyle: "short",
+  });
+  return `${clock.format(at)} (${tz})`;
+}
+
 export function nextDailyAfter(time: string, tz: string, after: number): number {
   const [hour, minute] = time.split(":").map(Number);
   const clock = clockIn(tz);

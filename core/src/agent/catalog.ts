@@ -2,6 +2,8 @@ import { defineExtension, section, type Extension, type Registry } from "@earend
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { artifactSend, artifactVersionCheck, createArtifactExtension } from "../artifact/extension.js";
+import { timeZoneForReply } from "../conversation/requests.js";
+import { formatLocalTime } from "../cron/schedule.js";
 import { CronExtension, scheduleSend } from "../cron/tool.js";
 import { DelegateAgents } from "../delegate/agents.js";
 import { createDelegateExtension, delegateSendGuidance } from "../delegate/extension.js";
@@ -42,7 +44,14 @@ const CATALOG: Record<ExtensionName, (deps: CatalogDeps) => Extension> = {
           if (await findDelegateRun(input.read, input.conversationId, context)) return undefined;
           return preamble;
         }, { tag: false }),
-        section("clock", () => `Current time: ${new Date().toISOString().slice(0, 16)}Z.`, { tag: false }),
+        section("clock", async (input, context) => {
+          const now = Date.now();
+          const tz = await timeZoneForReply(input.read, input.conversationId, context);
+          const utc = new Date(now).toISOString().slice(0, 16) + "Z";
+          return tz === undefined
+            ? `Current UTC time: ${utc}. The user's local time zone is unknown. For a local clock time, use a time zone the user specified or ask for it.`
+            : `Current UTC time: ${utc}. User's device time: ${formatLocalTime(now, tz)}. Interpret today, tomorrow, and local clock times in ${tz} unless the user specifies another zone.`;
+        }, { tag: false }),
       ],
     });
   },

@@ -162,7 +162,7 @@ public final class BotStore {
         NSLog("LuluVoice sending start link=%@", String(describing: snapshot.link))
         let id = newId()
         voiceRequestId = id
-        transmit(["type": "voice.start", "requestId": id])
+        transmit(["type": "voice.start", "requestId": id, "timeZone": TimeZone.autoupdatingCurrent.identifier])
     }
     public func sendVoiceAudio(_ data: Data) {
         transmit(["type": "voice.audio", "requestId": newId(), "audio": data.base64EncodedString()])

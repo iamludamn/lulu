@@ -7,7 +7,7 @@ import { scheduleOfferRevision } from "../panel.js";
 import { SCHEDULE_WIDGET_ID } from "../protocol/panel.js";
 import { defineSendCard, type CardContribution } from "../send/tool.js";
 import type { Schedule } from "../protocol/contract.js";
-import { CronJobsDoc, nextRunAfter, scheduleRow, validTime, validTimeZone, type ScheduledJob } from "./schedule.js";
+import { CronJobsDoc, formatLocalTime, nextRunAfter, parseOnceTime, scheduleRow, validTime, validTimeZone, type ScheduledJob } from "./schedule.js";
 
 const ScheduleParams = Type.Object({
   action: Type.Union([Type.Literal("create"), Type.Literal("list"), Type.Literal("pause"), Type.Literal("resume"), Type.Literal("delete")], {
@@ -18,10 +18,11 @@ const ScheduleParams = Type.Object({
     description: "For create: reminder for an Alarm that sends a Chat reminder; task (default) for work to execute later",
   })),
   prompt: Type.Optional(Type.String({ description: "For create: what to remind the user about, or the self-contained task to execute" })),
-  kind: Type.Optional(Type.Union([Type.Literal("once"), Type.Literal("daily")], { description: "once (one absolute time) or daily (time of day)" })),
-  at: Type.Optional(Type.String({ description: "ISO 8601 timestamp with offset, for kind=once" })),
+  kind: Type.Optional(Type.Union([Type.Literal("once"), Type.Literal("daily")], { description: "once (one occurrence) or daily (time of day)" })),
+  at: Type.Optional(Type.String({ description: "For once: ISO 8601 date and time with explicit offset, or local YYYY-MM-DDTHH:MM with tz. Use inMinutes instead for durations." })),
+  inMinutes: Type.Optional(Type.Number({ exclusiveMinimum: 0, description: "For once: elapsed minutes from now, e.g. 30 for in half an hour. Omit at." })),
   time: Type.Optional(Type.String({ description: "HH:MM in 24h, for kind=daily" })),
-  tz: Type.Optional(Type.String({ description: "IANA time zone, for kind=daily, e.g. Asia/Shanghai" })),
+  tz: Type.Optional(Type.String({ description: "IANA time zone, e.g. Asia/Shanghai. Required for daily and local at. Include when known for local confirmation of any once job." })),
   id: Type.Optional(Type.String({ description: "Job id or unique prefix for pause, resume, delete" })),
 });
 
@@ -40,20 +41,27 @@ function fail(text: string): ToolExecutionResult<ScheduleDetails> {
   return { output: [{ type: "text", text }], details: { action: "error", id: null }, isError: true };
 }
 
-function scheduleOf(args: ScheduleArgs, now: number): Schedule | string {
+export function scheduleOf(args: ScheduleArgs, now: number): Schedule | string {
+  if (args.tz !== undefined && !validTimeZone(args.tz)) return "tz must be a valid IANA time zone";
   if (args.kind === "once") {
-    const at = Date.parse(args.at ?? "");
-    if (Number.isNaN(at)) return "kind=once requires at (ISO 8601 with offset)";
-    if (at <= now) return "at must be in the future";
+    if (args.at !== undefined && args.inMinutes !== undefined) return "provide either at or inMinutes";
+    const at = args.inMinutes === undefined
+      ? parseOnceTime(args.at ?? "", args.tz)
+      : now + Math.round(args.inMinutes * 60_000);
+    if (at === undefined || !Number.isFinite(new Date(at).getTime())) {
+      return "kind=once requires at with an explicit offset or a valid tz, or a valid inMinutes duration";
+    }
+    if (at <= now) return "the schedule time must be in the future";
     return { kind: "once", at };
   }
   if (!args.time || !validTime(args.time)) return "kind=daily requires time as HH:MM";
-  if (!args.tz || !validTimeZone(args.tz)) return "kind=daily requires a valid IANA tz";
+  if (!args.tz) return "kind=daily requires a valid IANA tz";
   return { kind: "daily", time: args.time, tz: args.tz };
 }
 
-function describe(job: ScheduledJob): string {
-  const when = job.schedule.kind === "once" ? new Date(job.schedule.at).toISOString() : job.schedule.time + " " + job.schedule.tz;
+function describe(job: ScheduledJob, tz?: string): string {
+  const when = job.schedule.kind === "daily" ? job.schedule.time + " " + job.schedule.tz
+    : tz && validTimeZone(tz) ? formatLocalTime(job.schedule.at, tz) : new Date(job.schedule.at).toISOString();
   const next = job.nextRunAt === null ? "none" : new Date(job.nextRunAt).toISOString();
   return ["id=" + shortId(job.id), "name=" + job.name, "mode=" + (job.mode ?? "task"), "kind=" + job.schedule.kind, "when=" + when, "state=" + job.state, "next=" + next].join("  ");
 }
@@ -74,20 +82,20 @@ async function create(api: ToolExecutionApi<ScheduleDetails>, args: ScheduleArgs
   return api.commit(async (tx) => {
     const draft = await tx.doc(CronJobsDoc);
     const existing = draft.jobs.find((job) => job.id === id);
-    if (existing !== undefined) return ok("scheduled " + describe(existing), "create", id);
+    if (existing !== undefined) return ok("scheduled " + describe(existing, args.tz), "create", id);
     if (draft.deleted?.some((row) => row.id === id)) return ok("scheduled " + shortId(id) + " (since deleted)", "create", id);
     const now = Date.now();
     const schedule = scheduleOf(args, now);
     if (typeof schedule === "string") return fail(schedule);
     const job: ScheduledJob = { id, name, mode: args.mode ?? "task", prompt, schedule, state: "active", nextRunAt: nextRunAfter(schedule, now), lastRun: null };
     draft.jobs.push(job);
-    return ok("scheduled " + describe(job), "create", id);
+    return ok("scheduled " + describe(job, args.tz), "create", id);
   }, context);
 }
 
 async function list(api: ToolExecutionApi<ScheduleDetails>, context: Context): Promise<ToolExecutionResult<ScheduleDetails>> {
   const jobs = (await api.snapshot(CronJobsDoc, context))?.jobs ?? [];
-  return ok(jobs.length === 0 ? "No scheduled jobs." : jobs.map(describe).join("\n"), "list", null);
+  return ok(jobs.length === 0 ? "No scheduled jobs." : jobs.map((job) => describe(job)).join("\n"), "list", null);
 }
 
 async function update(api: ToolExecutionApi<ScheduleDetails>, args: ScheduleArgs, context: Context): Promise<ToolExecutionResult<ScheduleDetails>> {
@@ -118,8 +126,9 @@ export const ScheduleTool: ToolRegistration = defineTool({
   name: "schedule",
   description: [
     "Manage Alarms and scheduled tasks. For a user reminder (including a timer), create a Schedule with mode=reminder and put what the user wants to be reminded about in prompt. When due, the main Lulu sends the reminder in Chat. Use mode=task when the user wants work performed at that time.",
-    "Actions: create (name, mode, prompt, kind=once with at, or kind=daily with time and tz), list, pause, resume, delete (id or unique id prefix).",
-    "After creating a job, confirm it with send_to_user. If the user has not kept the Schedule Overview on Panel, also send a card with type widget and widget { kind: panel, panel: { body: { kind: schedules } } }. A kept overview updates automatically.",
+    "Actions: create (name, mode, prompt, kind=once with at or inMinutes, or kind=daily with time and tz), list, pause, resume, delete (id or unique id prefix).",
+    "For today, tomorrow, or another local date and time, use local at with tz from the user or device clock. Do not append Z to a local time. For elapsed time such as in 30 minutes use inMinutes. If a local time zone is unknown, ask the user instead of guessing UTC or inferring from language.",
+    "After creation succeeds, confirm the actual scheduled date and time in the user's local zone with send_to_user. If the user has not kept the Schedule Overview on Panel, also send a card with type widget and widget { kind: panel, panel: { body: { kind: schedules } } }. A kept overview updates automatically.",
     "Keep this machinery private: never mention job ids or internal state to the user unless they ask.",
   ].join(" "),
   parameters: ScheduleParams,
@@ -162,7 +171,7 @@ export const scheduleSend: CardContribution = defineSendCard({
   }),
   preamble: ["For reminders, set an Alarm with schedule mode=reminder."],
   instructions: [
-    "Use schedule with mode=reminder to set an Alarm. Confirm the time in text after creation succeeds.",
+    "Use schedule with mode=reminder to set an Alarm. Confirm the actual local date and time from the schedule result or convert it to the user's zone. Use the Schedule Overview card for verification when available.",
     "Use widget { kind: panel, panel: { body: { kind: schedules } } } to offer the Schedule Overview. The server supplies the job rows. A Schedule Overview already kept on Panel updates from the saved jobs.",
   ],
   async prepare(_input, read, context) {

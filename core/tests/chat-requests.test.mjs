@@ -4,13 +4,13 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
+import { createRegistry, defineExtension, Harness, MemoryStorage, section } from "@earendil-works/pi-durable";
 import { NOOP_TELEMETRY_CONTEXT as telemetry } from "@earendil-works/pi-telemetry";
 import { BotSession } from "../dist/conversation/bot.js";
 import { parseFrame } from "../dist/conversation/frame.js";
 import {
   admitPrompt, chaseDeliveries, chatDeliveryQuery, chatMessages, deliveryRetryIds, expireRequests,
-  initializeDeliveryRetries, markDeliveryCancellation, nextDeliveryAlarm, reconcileDelivery, requestDeadlineAt,
+  initializeDeliveryRetries, markDeliveryCancellation, nextDeliveryAlarm, reconcileDelivery, requestDeadlineAt, timeZoneForReply,
 } from "../dist/conversation/requests.js";
 import { entryRange } from "../dist/conversation/transcript.js";
 import { createMemoryExtension } from "../dist/memory/extension.js";
@@ -43,6 +43,10 @@ async function openChat(t, steps) {
   const registry = createRegistry();
   registry.install(createSendExtension([]));
   registry.install(createMemoryExtension({}));
+  registry.install(defineExtension({
+    name: "test-clock",
+    sections: [section("test_clock", (input, ctx) => timeZoneForReply(input.read, input.conversationId, ctx))],
+  }));
   const harness = await Harness.open(new MemoryStorage(), { registry, models }, context);
   t.after(() => harness.close(context));
   const root = await harness.root(context, { agent: { model: { provider: model.provider, modelId: model.id }, tools: null } });
@@ -50,7 +54,7 @@ async function openChat(t, steps) {
 }
 
 const admit = (harness, root, injection) => telemetry.startSpan({ name: "test.admission" }, span => admitPrompt(
-  harness, root, { entries: [] }, { type: "prompt.submit", requestId, content: "Plan my trip", whenBusy: "followUp" },
+  harness, root, { entries: [] }, { type: "prompt.submit", requestId, content: "Plan my trip", whenBusy: "followUp", timeZone: "Asia/Shanghai" },
   injection, { release: "test-release", span },
 ));
 
@@ -63,10 +67,14 @@ test("a silent turn retries with the original memory and settles once on the mat
     }, text: "The user prefers trains." }],
   };
   const { harness, root } = await openChat(t, [
-    () => [{ type: "text", text: "Internal response without a send." }],
+    request => {
+      assert.match(request.messages.filter(message => message.role === "system").at(-1).sections.test_clock, /Asia\/Shanghai/);
+      return [{ type: "text", text: "Internal response without a send." }];
+    },
     request => {
       const system = request.messages.filter(message => message.role === "system").at(-1);
       assert.match(system.sections.memory, /prefers trains/);
+      assert.match(system.sections.test_clock, /Asia\/Shanghai/);
       return [{ type: "toolCall", id: callId, name: "send_to_user", arguments: { type: "text", content: "Take the train.", end_turn: true } }];
     },
   ]);
@@ -152,4 +160,15 @@ test("Bot emits the state contract decoded by LuluKit", async t => {
   const { conversation: _conversation, docs: _docs, before: _before, ...shape } = view;
   const { docs: _fixtureDocs, ...expected } = fixture.state.view;
   assert.deepEqual(shape, expected);
+});
+
+test("prompt and voice commands accept device zones without requiring upgrades from older clients", () => {
+  const prompt = { type: "prompt.submit", requestId, content: "今天 18:30 提醒我取快递", whenBusy: "followUp" };
+  const voice = { type: "voice.start", requestId };
+  for (const command of [prompt, voice]) {
+    const withZone = { ...command, timeZone: "Asia/Shanghai" };
+    assert.deepEqual(parseFrame(JSON.stringify(withZone)), withZone);
+    assert.deepEqual(parseFrame(JSON.stringify(command)), command);
+    assert.deepEqual(parseFrame(JSON.stringify({ ...command, timeZone: "invalid" })), command);
+  }
 });

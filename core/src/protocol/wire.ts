@@ -11,7 +11,7 @@ export type DeliveryReceipt = { requestId: string; callId: string };
 export type ClientMessage =
   | { type: "hello"; incremental?: boolean; schedules?: boolean }
   | { type: "history.load"; requestId: string; before: number }
-  | { type: "prompt.submit"; requestId: string; content: string; whenBusy: BusyMode }
+  | { type: "prompt.submit"; requestId: string; content: string; whenBusy: BusyMode; timeZone?: string }
   | { type: "prompt.abort"; requestId: string }
   | { type: "prompt.receipts"; source: ReceiptSource; receipts: DeliveryReceipt[] }
   | { type: "model.select"; requestId: string; model: ModelRef }
@@ -22,7 +22,7 @@ export type ClientMessage =
   | { type: "layout.order"; requestId: string; ids: string[] }
   | { type: "asr.start" | "asr.finish" | "asr.cancel"; requestId: string }
   | { type: "asr.audio"; requestId: string; audio: string }
-  | { type: "voice.start"; requestId: string }
+  | { type: "voice.start"; requestId: string; timeZone?: string }
   | { type: "voice.audio"; requestId: string; audio: string }
   | { type: "voice.mute"; requestId: string; muted: boolean }
   | { type: "voice.stop"; requestId: string };

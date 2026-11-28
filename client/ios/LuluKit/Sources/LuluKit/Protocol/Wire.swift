@@ -128,7 +128,7 @@ public struct Command: Sendable {
 
     var frame: [String: Any] {
         switch kind {
-        case .submit(let content): ["type": "prompt.submit", "requestId": requestId, "content": content, "whenBusy": "followUp"]
+        case .submit(let content): ["type": "prompt.submit", "requestId": requestId, "content": content, "whenBusy": "followUp", "timeZone": TimeZone.autoupdatingCurrent.identifier]
         case .abort: ["type": "prompt.abort", "requestId": requestId]
         case .selectModel(let model): ["type": "model.select", "requestId": requestId, "model": ["provider": model.provider, "id": model.id]]
         case .keep(let origin): ["type": "widget.keep", "requestId": requestId, "origin": origin]

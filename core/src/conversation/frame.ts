@@ -1,3 +1,4 @@
+import { validTimeZone } from "../cron/schedule.js";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { SCHEDULE_OFFER_KIND, SCHEDULE_WIDGET_ID } from "../protocol/panel.js";
 import { SEND_TOOL, type SendDetails } from "../protocol/send.js";
@@ -13,10 +14,11 @@ export function parseFrame(text: string): ClientMessage {
 }
 
 function parseClientMessage(value: Record<string, unknown>): ClientMessage {
-  const { type, requestId, content, whenBusy, model } = value;
+  const { type, requestId, content, whenBusy, model, timeZone } = value;
+  const clock = isString(timeZone) && timeZone.length <= 100 && validTimeZone(timeZone) ? { timeZone } : {};
   if (type === "hello") return { type, incremental: value.incremental === true, schedules: value.schedules === true };
   if (type === "prompt.submit" && isString(requestId) && isString(content) && (whenBusy === "steer" || whenBusy === "followUp")) {
-    return { type, requestId, content, whenBusy };
+    return { type, requestId, content, whenBusy, ...clock };
   }
   if (type === "history.load" && isString(requestId) && Number.isSafeInteger(value.before) && Number(value.before) > 0) return { type, requestId, before: Number(value.before) };
   if (type === "prompt.receipts" && (value.source === "live" || value.source === "snapshot" || value.source === "history") &&
@@ -38,7 +40,7 @@ function parseClientMessage(value: Record<string, unknown>): ClientMessage {
   if (type === "widget.make" && isString(requestId) && isString(value.origin)) return { type, requestId, origin: value.origin };
   if ((type === "asr.start" || type === "asr.finish" || type === "asr.cancel") && isString(requestId)) return { type, requestId };
   if (type === "asr.audio" && isString(requestId) && isString(value.audio)) return { type, requestId, audio: value.audio };
-  if (type === "voice.start" && isString(requestId)) return { type, requestId };
+  if (type === "voice.start" && isString(requestId)) return { type, requestId, ...clock };
   if (type === "voice.audio" && isString(requestId) && isString(value.audio)) return { type, requestId, audio: value.audio };
   if (type === "voice.mute" && isString(requestId) && typeof value.muted === "boolean") return { type, requestId, muted: value.muted };
   if (type === "voice.stop" && isString(requestId)) return { type, requestId };

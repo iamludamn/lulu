@@ -54,7 +54,7 @@ export class VoiceSession {
     this.#deps = deps;
   }
 
-  async start(socket: Socket, requestId: string): Promise<void> {
+  async start(socket: Socket, requestId: string, timeZone?: string): Promise<void> {
     const host = this.#deps.host;
     const apiKey = host.env.DOUBAO_API_KEY;
     if (apiKey === undefined) throw new Error("Voice is not configured");
@@ -69,7 +69,7 @@ export class VoiceSession {
         },
         ask: async (request) => {
           const askId = "voice-" + crypto.randomUUID();
-          await this.#deps.submit(socket, { type: "prompt.submit", requestId: askId, content: request, whenBusy: "followUp" });
+          await this.#deps.submit(socket, { type: "prompt.submit", requestId: askId, content: request, whenBusy: "followUp", timeZone });
           return askId;
         },
         watch: (taskId, done) => {
