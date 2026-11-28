@@ -9,7 +9,15 @@ struct WidgetBody: View {
     let interactive: Bool
     let onPrompt: (String) -> Void
     let onCheck: (Int, Bool) -> Void
-    @State private var lastCheckedIndex: Int?
+    @State private var completion: Completion?
+    @State private var showsCompleted = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Completion: Equatable {
+        let id = UUID()
+        let index: Int
+        let item: PanelWidget.Item
+    }
 
     private var compact: Bool { widget.size == .s }
     private var rowLimit: Int { widget.size == .l ? 8 : compact ? 2 : 3 }
@@ -178,11 +186,14 @@ struct WidgetBody: View {
 
     private func checklist(_ items: [PanelWidget.Item]) -> some View {
         let pending = items.indices.filter { items[$0].done == false }
+        let completed = items.indices.filter { items[$0].done == true }
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(pending, id: \.self) { index in
                 if index != pending.first { checklistDivider }
                 Button {
-                    lastCheckedIndex = index
+                    var item = items[index]
+                    item.done = true
+                    completion = Completion(index: index, item: item)
                     onCheck(index, true)
                 } label: {
                     listRow(items[index]).frame(minHeight: 44).contentShape(.rect)
@@ -190,19 +201,61 @@ struct WidgetBody: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("标记为完成")
             }
-            if let index = lastCheckedIndex, items.indices.contains(index), items[index].done == true {
-                Button {
-                    lastCheckedIndex = nil
-                    onCheck(index, false)
+            if !completed.isEmpty {
+                DisclosureGroup(isExpanded: $showsCompleted) {
+                    ForEach(completed, id: \.self) { index in
+                        Button {
+                            restore(index)
+                        } label: {
+                            listRow(items[index]).frame(minHeight: 44).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("恢复为待办")
+                    }
                 } label: {
-                    Text("撤销").frame(minHeight: 44)
+                    Text(showsCompleted ? "收起已完成" : "查看已完成（\(completed.count)）")
+                        .font(.caption.weight(.medium))
+                        .frame(minHeight: 44)
                 }
-                .buttonStyle(.plain)
+                .tint(.primary)
+            }
+            if let completion, items.indices.contains(completion.index), items[completion.index] == completion.item {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                    Text("已完成「\(completion.item.title)」")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button {
+                        restore(completion.index)
+                    } label: {
+                        Text("撤销")
+                            .fontWeight(.semibold)
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 44)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
                 .font(.caption)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 10)
+                .background(Color.primary.opacity(0.08), in: .rect(cornerRadius: 12))
+                .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: completion)
+        .task(id: completion?.id) {
+            guard let id = completion?.id else { return }
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            if completion?.id == id { completion = nil }
+        }
         .sensoryFeedback(.selection, trigger: items.compactMap(\.done))
+    }
+
+    private func restore(_ index: Int) {
+        if completion?.index == index { completion = nil }
+        onCheck(index, false)
     }
 
     private var checklistDivider: some View {
@@ -224,10 +277,9 @@ struct WidgetBody: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(items.prefix(rows).enumerated()), id: \.offset) { index, item in
                 if index > 0 { Divider().opacity(0.6) }
-                if let done = item.done {
+                if let done = item.done, interactive {
                     Button { onCheck(index, !done) } label: { listRow(item) }
                         .buttonStyle(.plain)
-                        .disabled(!interactive)
                 } else {
                     listRow(item)
                 }
@@ -242,8 +294,16 @@ struct WidgetBody: View {
     private func listRow(_ item: PanelWidget.Item) -> some View {
         HStack(spacing: 10) {
             if let done = item.done {
-                Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(done ? Color.accentColor : .secondary)
+                if interactive {
+                    Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(done ? Color.accentColor : .secondary)
+                } else {
+                    Image(systemName: done ? "checkmark" : "minus")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 14)
+                        .accessibilityLabel(done ? "已完成" : "未完成")
+                }
             } else if let tone = item.tone {
                 Circle().fill(tone.color).frame(width: 8, height: 8)
             }

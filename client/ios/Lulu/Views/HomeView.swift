@@ -70,8 +70,8 @@ struct HomeView: View {
             if page == .chat {
                 GeometryReader { proxy in
                     let controlsBottom = max(0, barBottom - proxy.frame(in: .global).minY)
-                    ChatEdgeBackdrop(edge: .top, fade: 80)
-                        .frame(height: controlsBottom + 32)
+                    ChatEdgeBackdrop(edge: .top, fade: 52)
+                        .frame(height: controlsBottom + 52)
                 }
                 .ignoresSafeArea(.container, edges: .top)
                 .allowsHitTesting(false)

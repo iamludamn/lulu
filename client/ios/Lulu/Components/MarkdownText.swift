@@ -3,7 +3,7 @@ import SwiftUI
 private enum Block {
     case paragraph(String)
     case heading(level: Int, text: String)
-    case item(marker: String, depth: Int, text: String)
+    case item(marker: String, depth: Int, text: String, checked: Bool?)
     case quote(String)
     case rule
     case code(language: String, body: String)
@@ -82,12 +82,18 @@ private func rule(_ line: String) -> Block? {
 
 private func item(_ line: String, depth: Int) -> Block? {
     for bullet in ["- ", "* ", "+ "] where line.hasPrefix(bullet) {
-        return .item(marker: "•", depth: depth, text: String(line.dropFirst(2)))
+        let text = line.dropFirst(2).drop(while: { $0.isWhitespace })
+        let marker = text.prefix(3).lowercased()
+        let remainder = text.dropFirst(3)
+        if (marker == "[ ]" || marker == "[x]"), remainder.first?.isWhitespace ?? true {
+            return .item(marker: "", depth: depth, text: String(remainder.drop(while: { $0.isWhitespace })), checked: marker == "[x]")
+        }
+        return .item(marker: "•", depth: depth, text: String(line.dropFirst(2)), checked: nil)
     }
     let digits = line.prefix(while: \.isNumber)
     let rest = line.dropFirst(digits.count)
     guard (1...3).contains(digits.count), rest.hasPrefix(". ") || rest.hasPrefix(") ") else { return nil }
-    return .item(marker: "\(digits).", depth: depth, text: String(rest.dropFirst(2)))
+    return .item(marker: "\(digits).", depth: depth, text: String(rest.dropFirst(2)), checked: nil)
 }
 
 private func cells(of lines: [String]) -> [[String]] {
@@ -175,9 +181,15 @@ struct MarkdownText: View, Equatable {
             Text(inline(text))
         case .heading(let level, let text):
             Text(inline(text)).font(headingFont(level))
-        case .item(let marker, let depth, let text):
+        case .item(let marker, let depth, let text, let checked):
             HStack(alignment: .firstTextBaseline, spacing: document ? 10 : 6) {
-                Text(marker).monospacedDigit().foregroundStyle(.secondary)
+                if let checked {
+                    Text(Image(systemName: checked ? "checkmark.square.fill" : "square"))
+                        .foregroundStyle(checked ? Color.accentColor : .secondary)
+                        .accessibilityLabel(checked ? "已完成" : "未完成")
+                } else {
+                    Text(marker).monospacedDigit().foregroundStyle(.secondary)
+                }
                 Text(inline(text))
             }
             .padding(.leading, CGFloat(depth) * (document ? 22 : 16))
