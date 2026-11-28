@@ -140,9 +140,7 @@ struct LongReader: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Rectangle().fill(.regularMaterial)
-                .overlay { Color.black.opacity(0.38) }
-                .opacity(expanded ? 1 : 0)
+            Color.black.opacity(expanded ? 0.28 : 0)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { close() }
