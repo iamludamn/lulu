@@ -116,6 +116,7 @@ struct LongReader: View {
     @State private var expanded = false
     @State private var revealed = false
     @State private var closing = false
+    @State private var copied = false
     @State private var drag: CGFloat = 0
 
     init(summary: String, text: String, origin: CGRect, canvas: CGSize, onClose: @escaping () -> Void) {
@@ -139,7 +140,7 @@ struct LongReader: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color.black.opacity(expanded ? 0.25 : 0)
+            Color.black.opacity(expanded ? 0.28 : 0)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { close() }
@@ -202,8 +203,25 @@ struct LongReader: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     Spacer()
+                    Button {
+                        UIPasteboard.general.string = text
+                        copied = true
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
+                    }
+                    .accessibilityLabel(copied ? "已拷贝全文" : "拷贝全文")
+                    Button { close() } label: {
+                        Image(systemName: "xmark")
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
+                    }
+                    .accessibilityLabel("关闭全文")
                 }
-                .frame(height: 36)
+                .buttonStyle(.plain)
+                .font(.subheadline.weight(.semibold))
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
@@ -222,12 +240,27 @@ struct LongReader: View {
             ScrollView {
                 MarkdownText(text: text, selectable: true, document: true)
                     .equatable()
+                    .lineLimit(nil)
                     .lineSpacing(5)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
-                    .padding(.bottom, 28)
+                    .padding(.bottom, 32)
             }
+            .mask {
+                VStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 24)
+                }
+            }
+        }
+        .sensoryFeedback(.success, trigger: copied) { _, new in new }
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            copied = false
         }
     }
 

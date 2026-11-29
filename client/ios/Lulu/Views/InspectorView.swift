@@ -21,7 +21,7 @@ struct InspectorView: View {
                     NavigationLink { MemoryView(botId: botId, api: api) } label: { Label("记忆", systemImage: "brain") }
                     NavigationLink { ScheduleView(botId: botId, api: api) } label: { Label("定时任务", systemImage: "clock") }
                 }
-                Section("模型") { model }
+                Section { model }
                 Section("子任务") {
                     if tasks.isEmpty { Text("暂无子任务").foregroundStyle(.secondary) }
                     ForEach(tasks) { task in
@@ -36,7 +36,10 @@ struct InspectorView: View {
                     ForEach(snapshot.mcp) { server in mcpRow(server) }
                     Link(destination: api.base.appending(path: "mcp")) { Label("在网页中配置", systemImage: "safari") }
                 }
-                Section("背景") { wallpaperPicker }
+                Section("背景") {
+                    wallpaperPicker
+                        .listRowInsets(EdgeInsets())
+                }
                 Section {
                     TextField("天气城市（如 Hangzhou）", text: $skyCity)
                         .textInputAutocapitalization(.words)
@@ -90,15 +93,17 @@ struct InspectorView: View {
             }
             .padding(.vertical, 6)
         }
+        .contentMargins(.horizontal, 20, for: .scrollContent)
         .sensoryFeedback(.selection, trigger: wallpaper)
     }
 
     @ViewBuilder
     private var model: some View {
         if let config = snapshot.models {
-            Picker("模型", selection: Binding(get: { config.model }, set: { if let next = $0 { store.selectModel(next) } })) {
-                if config.model == nil { Text("选择模型").tag(ModelRef?.none) }
-                ForEach(config.models, id: \.self) { Text("\($0.provider)/\($0.id)").tag(Optional($0)) }
+            NavigationLink {
+                ModelSelectionView(store: store)
+            } label: {
+                LabeledContent("模型", value: config.model.map { "\($0.provider)/\($0.id)" } ?? "选择模型")
             }
             .disabled(config.overridden || config.models.isEmpty)
             if config.overridden {
@@ -131,5 +136,77 @@ struct InspectorView: View {
                 if let error = server.error { Text(error).font(.caption).foregroundStyle(.secondary) }
             }
         }
+    }
+}
+
+private struct ModelSelectionView: View {
+    let store: BotStore
+    @State private var search = ""
+
+    private var selection: ModelRef? { store.snapshot.models?.model }
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        let config = store.snapshot.models
+        let models = (config?.models ?? []).filter {
+            query.isEmpty || "\($0.provider)/\($0.id)".localizedStandardContains(query)
+        }
+        let providers = Dictionary(grouping: models, by: \.provider)
+        List {
+            ForEach(providers.keys.sorted(), id: \.self) { provider in
+                let options = (providers[provider] ?? []).sorted(by: precedes)
+                Section(provider) {
+                    if query.isEmpty {
+                        let snapshots = options.filter { isSnapshot($0) && $0 != selection }
+                        ForEach(options.filter { !isSnapshot($0) || $0 == selection }, id: \.self) { row($0) }
+                        if !snapshots.isEmpty {
+                            DisclosureGroup("历史快照（\(snapshots.count)）") {
+                                ForEach(snapshots, id: \.self) { row($0) }
+                            }
+                        }
+                    } else {
+                        ForEach(options, id: \.self) { row($0) }
+                    }
+                }
+            }
+        }
+        .overlay {
+            if models.isEmpty && !query.isEmpty {
+                ContentUnavailableView.search(text: query)
+            }
+        }
+        .navigationTitle("模型")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, prompt: "搜索模型或供应商")
+    }
+
+    private func row(_ model: ModelRef) -> some View {
+        Button {
+            if model != selection { store.selectModel(model) }
+        } label: {
+            HStack {
+                Text(model.id)
+                Spacer()
+                if model == selection {
+                    Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(.primary)
+        }
+        .accessibilityAddTraits(model == selection ? .isSelected : [])
+        .disabled(store.snapshot.models?.overridden != false)
+    }
+
+    private func isSnapshot(_ model: ModelRef) -> Bool {
+        model.id.contains(/-[0-9]{4}-[0-9]{2}-[0-9]{2}$/)
+    }
+
+    private func precedes(_ first: ModelRef, _ second: ModelRef) -> Bool {
+        if (first == selection) != (second == selection) { return first == selection }
+        let firstLatest = first.id.hasSuffix("-latest")
+        let secondLatest = second.id.hasSuffix("-latest")
+        if firstLatest != secondLatest { return firstLatest }
+        return first.id.localizedStandardCompare(second.id) == .orderedDescending
     }
 }

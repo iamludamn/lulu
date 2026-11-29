@@ -134,7 +134,7 @@ func chatRows(_ snapshot: BotStore.Snapshot, entries: [ChatEntry], keeping: Set<
     for request in snapshot.requests {
         switch request.command.kind {
         case .submit(let text):
-            if request.state != .failed && submitted.contains(request.id) { continue }
+            if submitted.contains(request.id) { continue }
             stamp(request.at, before: request.id)
             var row = ChatRow(id: request.id, role: .user, text: text)
             switch request.state {
@@ -157,7 +157,7 @@ func chatRows(_ snapshot: BotStore.Snapshot, entries: [ChatEntry], keeping: Set<
     if let last = rows.lastIndex(where: { $0.role == .user }), rows[last].footer == nil, rows[last].read {
         rows[last].footer = .read
     }
-    if awaiting(snapshot, entries: entries) {
+    if awaiting(snapshot, entries: entries) || (snapshot.link == .online && live(of: snapshot.view).busy) {
         let running = subtasks(of: snapshot.progress).filter(\.running)
         let description = running.first?.description ?? ""
         let text = running.count > 1 ? "\(running.count) 个任务进行中" : description.isEmpty ? "正在准备回复…" : description

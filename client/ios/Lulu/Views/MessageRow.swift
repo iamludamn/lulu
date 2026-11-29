@@ -13,8 +13,10 @@ struct MessageRow: View, Equatable {
     let holdKeepRow: (Bool) -> Void
     @Environment(\.openSpace) private var openSpace
     @State private var showsSchedules = false
+    @State private var resubmitted = false
     @State private var submittingOffer: (state: ViewOfferState, error: String?)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     static func == (lhs: MessageRow, rhs: MessageRow) -> Bool { lhs.row == rhs.row && lhs.expanded == rhs.expanded && lhs.botId == rhs.botId && lhs.api.base == rhs.api.base }
 
@@ -57,12 +59,21 @@ struct MessageRow: View, Equatable {
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
 
+    private var readableSecondary: Color { .primary.opacity(colorScheme == .dark ? 0.86 : 0.68) }
+
+    private var bubbleAccessibilityLabel: String {
+        let text = row.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ending = text.last.map { "。！？.!?…".contains($0) } ?? false
+        let suffix = row.body == nil ? "" : (ending ? " 含全文" : "。含全文")
+        return "\(row.role == .user ? "我" : "助手")：\(text)\(suffix)"
+    }
+
     private var userFooter: some View {
         let isRead = row.footer == .read
         return ZStack(alignment: .trailing) {
             Text("已读")
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(readableSecondary)
                 .padding(.horizontal, 8)
                 .offset(y: isRead || reduceMotion ? 0 : 10)
                 .opacity(isRead ? 1 : 0)
@@ -92,11 +103,19 @@ struct MessageRow: View, Equatable {
         .padding(.horizontal, 15)
         .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(mine ? "我" : "助手")：\(row.text)\(row.body == nil ? "" : "。含全文")")
+        .accessibilityLabel(bubbleAccessibilityLabel)
         .accessibilityAddTraits(row.body == nil ? [] : .isButton)
         Group {
             if mine {
-                content.background { shape.fill(.clear).glassEffect(.clear, in: shape) }
+                content
+                    .background {
+                        shape.fill(Color.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.08))
+                            .glassEffect(.regular, in: shape)
+                    }
+                    .overlay {
+                        shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                            .allowsHitTesting(false)
+                    }
             } else if row.body != nil {
                 content.frosted(20)
                     .longReplyHighlight(radius: 20, key: "lulu.longReply.read.\(api.base.absoluteString).\(botId).\(row.id)") { onRead(row) }
@@ -176,7 +195,7 @@ struct MessageRow: View, Equatable {
                 }
                 .sheet(isPresented: $showsSchedules) { ScheduleOverview(rows: rows) }
             } else {
-                kept(destination: .panel, label: "放入视图", symbol: "square.grid.2x2") { face }
+                kept(destination: .panel, label: "加入视图", symbol: "square.grid.2x2") { face }
             }
         case .asset(let ref, let title, let summary):
             let address = ArtifactAddress(ref)
@@ -234,12 +253,13 @@ struct MessageRow: View, Equatable {
                     Button(label, systemImage: "square.stack.3d.up", action: send).disabled(!enabled)
                 }
                 .accessibilityAction(named: label) { if enabled { send() } }
-                HStack(spacing: 5) {
+                HStack(spacing: 10) {
                     if showsSending { ProgressView().controlSize(.mini) }
                     else { Image(systemName: "arrow.left") }
                     Text(showsSending ? "正在提交…" : row.offerAvailable ? (armed ? "松手\(label)" : state.caption) : "连接后可滑动")
+                    if enabled { keepButton(label, action: send) }
                 }
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(readableSecondary)
                 if let error = displayedError {
                     Text("\(error) · \(row.offerAvailable ? "滑动重试" : "连接后重试")")
                         .font(.caption).foregroundStyle(.red)
@@ -268,17 +288,36 @@ struct MessageRow: View, Equatable {
                         .disabled(!enabled)
                 }
                 .accessibilityAction(named: label) { if enabled { send() } }
-                if let error = row.offerError, !row.keepConfirmed {
-                    Text("\(error) · \(row.offerAvailable ? "滑动重试" : "连接后重试")")
-                        .font(.caption).foregroundStyle(.red)
-                } else if destination == .panel {
-                    Label(row.offerAvailable ? "滑动加入视图" : "连接后可滑动", systemImage: "arrow.left")
-                        .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    if let error = row.offerError, !row.keepConfirmed {
+                        Text("\(error) · \(row.offerAvailable ? "滑动重试" : "连接后重试")")
+                            .font(.caption).foregroundStyle(.red)
+                    } else if destination == .panel {
+                        Label(row.offerAvailable ? "滑动加入视图" : "连接后可滑动", systemImage: "arrow.left")
+                            .font(.caption).foregroundStyle(readableSecondary)
+                    }
+                    if destination == .panel && enabled {
+                        keepButton(row.offerError == nil ? label : "重试", action: send)
+                    }
                 }
             }
             .padding(.vertical, 10)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func keepButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.primary.opacity(0.10), in: .capsule)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
     }
 
     private func assetFace(_ address: ArtifactAddress?, title: String, summary: String?) -> some View {
@@ -330,7 +369,7 @@ struct MessageRow: View, Equatable {
     private var status: some View {
         switch row.footer {
         case .read:
-            Text("已读").font(.caption2.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 8)
+            Text("已读").font(.caption2.weight(.medium)).foregroundStyle(readableSecondary).padding(.horizontal, 8)
         case .queued, .sending, .delivered:
             let label = row.footer == .queued ? "等待连接后发送" : row.footer == .sending ? "正在发送…" : "已送达"
             Text(label).font(.caption2.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 8)
@@ -346,9 +385,20 @@ struct MessageRow: View, Equatable {
     private func failedStatus(_ label: String, requestId: String?) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "exclamationmark.circle.fill")
-            Text(label)
-            if let requestId {
-                Button("重试") { store.retry(requestId) }.fontWeight(.semibold)
+            Text(resubmitted ? "已发起重试" : label)
+            if !resubmitted {
+                Button("重试") {
+                    if let requestId {
+                        store.retry(requestId)
+                    } else {
+                        store.submit(row.text)
+                        resubmitted = true
+                    }
+                }
+                .buttonStyle(.plain)
+                .fontWeight(.semibold)
+                .padding(.vertical, 8)
+                .contentShape(.rect)
             }
         }
         .font(.caption)

@@ -33,7 +33,7 @@ export function inputSubmission({ requestId, content, ...source }: RunInput): In
   return { ...draft, whenBusy: "followUp", entry: { kind, data: source } };
 }
 
-type ChatMessage = { requestId: string; id: number | null; text: string; after: number | null; at?: number; deadline?: number; error?: string };
+type ChatMessage = { requestId: string; id: number | null; text: string; after: number | null; timeZone?: string; at?: number; deadline?: number; error?: string };
 
 const ChatDoc = defineDoc<{ messages: ChatMessage[] }>({
   kind: STORED_DOC_KINDS.chatMessages,
@@ -114,7 +114,11 @@ export async function admitPrompt(
     const firstBinding = await bindInjection(tx, id, injection);
     if (!message) {
       const now = Date.now();
-      message = { requestId: command.requestId, id: Number(id), text: command.content, after: Number(view.entries.at(-1)?.id ?? 0), at: now, deadline: now + REQUEST_TIMEOUT_MS };
+      message = {
+        requestId: command.requestId, id: Number(id), text: command.content,
+        ...(command.timeZone === undefined ? {} : { timeZone: command.timeZone }),
+        after: Number(view.entries.at(-1)?.id ?? 0), at: now, deadline: now + REQUEST_TIMEOUT_MS,
+      };
       chat.messages.push(message);
     } else message.id = Number(id);
     const deadlines = await tx.doc(RequestDeadlinesDoc);
@@ -134,6 +138,15 @@ export async function admitPrompt(
 
 export async function chatMessages(read: Pick<DocumentReader, "snapshot">, context: Context): Promise<readonly Readonly<ChatMessage>[]> {
   return (await read.snapshot(ChatDoc, context))?.messages ?? [];
+}
+
+export async function timeZoneForReply(read: Pick<DocumentReader, "snapshot">, conversationId: ConversationId, context: Context): Promise<string | undefined> {
+  const inputs = (await read.snapshot(LiveDoc, conversationId, context))?.run?.inputs ?? [];
+  if (inputs.length === 0) return undefined;
+  const retryOrigins = (await read.snapshot(DeliveryRetriesDoc, context))?.nudges
+    .filter(({ id }) => id !== null && inputs.includes(id as SubmissionId)).map(({ message }) => message) ?? [];
+  return (await chatMessages(read, context)).filter(({ id }) => id !== null &&
+    (inputs.includes(id as SubmissionId) || retryOrigins.includes(id))).at(-1)?.timeZone;
 }
 
 export async function deadlineForDelegate(tx: Tx, origins: readonly SubmissionId[]): Promise<number> {
@@ -201,9 +214,8 @@ export async function requestIdsForReply(read: Pick<DocumentReader, "snapshot">,
 const MAX_NUDGES = 2;
 
 const NUDGE_PROMPT =
-  "[System reminder] Your previous turn ended without a send_to_user call, so the user received nothing and is still waiting. " +
-  "Do not assume an earlier acknowledgement delivered the result. Deliver it now by actually calling send_to_user with end_turn true. " +
-  "If you cannot tell what they last asked, say you may have missed it and ask them to resend; never claim work you cannot see.";
+  "[Internal delivery retry] Answer the latest user request in the conversation. Reuse any completed work visible in the tool results and deliver the answer with send_to_user. " +
+  "Treat this as the first visible answer. Do not mention delivery, apologize for a missing message, or ask the user to resend a request you can see.";
 
 type Entries = readonly { id?: unknown; kind?: unknown; model?: unknown }[];
 

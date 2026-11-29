@@ -51,6 +51,8 @@ export function chatModelRef(env: Environment, selected: ModelRef | undefined): 
 
 export async function chatModelConfig(models: Models, env: Environment, selected: ModelRef | undefined): Promise<ModelConfig> {
   const available = (await models.getAvailable()).map(({ provider, id }) => ({ provider, id }));
-  const chosen = available.find((model) => model.provider === selected?.provider && model.id === selected?.id) ?? null;
-  return { model: chosen, overridden: parseModel(env.LULU_MODEL) !== undefined, models: available };
+  const override = parseModel(env.LULU_MODEL);
+  const preference = override ?? selected ?? DEFAULT_MODEL;
+  const chosen = available.find((model) => model.provider === preference.provider && model.id === preference.id) ?? null;
+  return { model: chosen, overridden: override !== undefined, models: available };
 }

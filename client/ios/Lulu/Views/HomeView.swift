@@ -30,7 +30,6 @@ struct HomeView: View {
     @State private var targets: [Page: CGPoint] = [:]
     @State private var keepFeedback = KeepFeedback()
     @State private var barBottom: CGFloat = 0
-    @State private var veiled = false
     @State private var reading: ChatRow?
     @State private var readerFrame: ReaderFrame?
     @State private var bottomInset: CGFloat = 0
@@ -61,7 +60,6 @@ struct HomeView: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .opacity(veiled ? 0 : 1)
             .environment(\.keepTargets, targets)
             .environment(\.topInset, barBottom)
             .environment(\.keepPull, keepFeedback.update)
@@ -162,10 +160,7 @@ struct HomeView: View {
                     .environment(\.startupSpaceSettled, onCoverSettled)
             }
         case .chat:
-            ChatView(bot: bot, store: store, transcription: transcription, api: api, containerBottomInset: bottomInset, draft: Binding(get: { draft.text }, set: { draft.text = $0 }), composing: $composing, onKept: land, onVoiceConversation: {
-                composing = false
-                voiceOpen = true
-            },
+            ChatView(bot: bot, store: store, transcription: transcription, api: api, containerBottomInset: bottomInset, draft: Binding(get: { draft.text }, set: { draft.text = $0 }), composing: $composing, onKept: land,
                      reading: $reading, onReaderFrame: { readerFrame = $0 })
         case .assets:
             if !store.snapshot.hasLayout {
@@ -187,37 +182,31 @@ struct HomeView: View {
 
     private var topBar: some View {
         HStack {
-            Button {
-                compose("帮我在视图里加一个组件：")
-            } label: {
-                Image(systemName: "plus").font(.body.weight(.semibold)).frame(width: 32, height: 32)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .opacity(page == .panel ? 1 : 0)
-            .disabled(page != .panel)
-            .accessibilityLabel("添加组件")
-            Spacer()
-            PageSwitcher(page: page, landed: landed, keepFeedback: keepFeedback, onTarget: { targets[$0] = $1 }, select: selectPage)
-            .opacity(transcription.recording ? 0 : 1)
-            .allowsHitTesting(!transcription.recording)
-            .accessibilityHidden(transcription.recording)
-            .overlay {
-                if transcription.recording {
-                    RecordingWaveform(levels: transcription.levels)
-                        .background { Capsule().fill(.clear).glassEffect(.regular, in: .capsule) }
-                        .transition(.opacity)
-                }
-            }
-            .animation(.easeInOut(duration: 0.2), value: transcription.recording)
-            Spacer()
             Button { inspector = true } label: {
                 Avatar(name: bot.name, id: bot.id, size: 38)
                     .padding(3)
                     .background { Circle().fill(.clear).glassEffect(.regular, in: .circle) }
+                    .contentShape(.circle)
             }
             .buttonStyle(PressHighlight(shape: Circle(), amount: 0.24))
             .accessibilityLabel("设置")
+            Spacer()
+            PageSwitcher(page: page, landed: landed, keepFeedback: keepFeedback, onTarget: { targets[$0] = $1 }, select: selectPage)
+            Spacer()
+            Button {
+                composing = false
+                transcription.cancel()
+                voiceOpen = true
+            } label: {
+                Image(systemName: "phone.fill")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("语音对话")
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)

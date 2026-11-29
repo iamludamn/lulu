@@ -56,9 +56,12 @@ const ChecklistWidgetInput = Type.Object({
 
 export const checklistSend: CardContribution = defineSendCard({
   schema: Type.Object({ kind: Type.Literal("panel"), panel: ChecklistWidgetInput }),
-  preamble: ["For items the user wants to check off over time, offer a Checklist."],
+  preamble: [
+    "For items the user wants to check off over time, offer a Checklist.",
+    "For a broad or starter request for a checklist or other card, deliver a concise usable first version with reasonable defaults. Add at most one brief optional question to tailor it, in the same turn as the card. Ask before creating a card only when a missing detail makes a useful first version impossible.",
+  ],
   instructions: [
-    "Offer a Checklist when the user wants items they can check off over time. Use kind panel with body { kind: list, items } and a done boolean on every item. Use size m for up to three short items and l for up to eight.",
+    "Offer a Checklist when the user wants items they can check off over time. Use kind panel with body { kind: list, items } and a done boolean on every item. For a broad request such as a pre-departure checklist, deliver the checklist in this turn without waiting for trip details. Use size m for up to three short items and l for up to eight.",
   ],
   prepare(card) {
     const error = panelOfferProblem(card.panel.id);
