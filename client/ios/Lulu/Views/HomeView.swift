@@ -201,7 +201,6 @@ struct HomeView: View {
                 Image(systemName: "phone.fill")
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .scaleEffect(x: -1, y: 1)
                     .frame(width: 44, height: 44)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .contentShape(.circle)
