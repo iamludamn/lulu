@@ -15,6 +15,7 @@ struct HTMLDocument: View {
     @State private var refreshTask: Task<Void, Never>?
     @State private var loadAttempt = 0
     @State private var initialLoading = true
+    @Environment(\.requestedSpaceUpdates) private var requestedUpdates
 
     var body: some View {
         Group {
@@ -73,6 +74,11 @@ struct HTMLDocument: View {
         }
         .task(id: showUpdatesInitially) {
             if showUpdatesInitially { showUpdates = true }
+        }
+        .onChange(of: requestedUpdates.wrappedValue, initial: true) { _, id in
+            guard let id, let bridge, !bridge.preview, id == bridge.space else { return }
+            showUpdates = true
+            requestedUpdates.wrappedValue = nil
         }
         .onChange(of: updates, initial: true) { previous, current in
             if previous?.updatedAt != current?.updatedAt || previous?.version != current?.version ||

@@ -4,11 +4,14 @@ import UIKit
 struct VoicePresentation<Atmosphere: View, Controls: View>: UIViewControllerRepresentable {
     let isPresented: Bool
     let duration: TimeInterval
+    var respectsBottomSafeArea = false
     let atmosphere: Atmosphere?
     let controls: Controls?
 
     func makeUIViewController(context: Context) -> Controller {
-        Controller()
+        let controller = Controller()
+        controller.respectsBottomSafeArea = respectsBottomSafeArea
+        return controller
     }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
@@ -21,14 +24,16 @@ struct VoicePresentation<Atmosphere: View, Controls: View>: UIViewControllerRepr
         private var isPresented = false
         private var revision = 0
         private let fadeKey = "voiceOpacity"
+        var respectsBottomSafeArea = false
 
         override func viewDidLoad() {
             super.viewDidLoad()
             view.backgroundColor = .clear
             view.isUserInteractionEnabled = false
             view.accessibilityElementsHidden = true
-            embed(atmosphere, top: view.topAnchor)
-            embed(controls, top: view.safeAreaLayoutGuide.topAnchor)
+            embed(atmosphere, top: view.topAnchor, bottom: view.bottomAnchor)
+            embed(controls, top: view.safeAreaLayoutGuide.topAnchor,
+                  bottom: respectsBottomSafeArea ? view.safeAreaLayoutGuide.bottomAnchor : view.bottomAnchor)
             atmosphere.view.isUserInteractionEnabled = false
         }
 
@@ -60,7 +65,7 @@ struct VoicePresentation<Atmosphere: View, Controls: View>: UIViewControllerRepr
             }
         }
 
-        private func embed(_ child: UIHostingController<some View>, top: NSLayoutYAxisAnchor) {
+        private func embed(_ child: UIHostingController<some View>, top: NSLayoutYAxisAnchor, bottom: NSLayoutYAxisAnchor) {
             addChild(child)
             child.safeAreaRegions = []
             child.view.backgroundColor = .clear
@@ -68,7 +73,7 @@ struct VoicePresentation<Atmosphere: View, Controls: View>: UIViewControllerRepr
             view.addSubview(child.view)
             NSLayoutConstraint.activate([
                 child.view.topAnchor.constraint(equalTo: top),
-                child.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                child.view.bottomAnchor.constraint(equalTo: bottom),
                 child.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                 child.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             ])
@@ -95,5 +100,98 @@ struct VoicePresentation<Atmosphere: View, Controls: View>: UIViewControllerRepr
             layer.add(animation, forKey: fadeKey)
             CATransaction.commit()
         }
+    }
+}
+
+struct PadVoiceControls: View {
+    let voice: VoiceCall
+    let hangUp: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var position = ScrollPosition(idType: UUID.self, edge: .bottom)
+
+    private let ink = Color(red: 0.18, green: 0.29, blue: 0.38)
+
+    var body: some View {
+        GeometryReader { proxy in
+            let metrics = PadLayout(width: proxy.size.width, height: proxy.size.height,
+                                    accessibilityText: typeSize.isAccessibilitySize)
+            let compact = metrics.voiceMode == .compact
+            let landscape = metrics.voiceMode == .landscape
+            let flow = landscape
+                ? AnyLayout(HStackLayout(spacing: 48))
+                : AnyLayout(VStackLayout(spacing: compact ? 8 : 24))
+            VStack(spacing: compact ? 8 : 20) {
+                flow {
+                    status(compact: compact)
+                        .frame(maxWidth: landscape ? 288 : metrics.voiceTranscriptWidth)
+                        .layoutPriority(1)
+                    transcript
+                        .frame(maxWidth: metrics.voiceTranscriptWidth, maxHeight: .infinity)
+                }
+                .frame(maxWidth: 936, maxHeight: .infinity)
+                actions(size: compact ? 48 : 68)
+                    .layoutPriority(2)
+            }
+            .padding(.horizontal, compact ? 16 : 28)
+            .padding(.top, compact ? 6 : 32)
+            .padding(.bottom, compact ? 8 : 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func status(compact: Bool) -> some View {
+        VStack(spacing: compact ? 2 : 10) {
+            if !compact {
+                Text("lu")
+                    .font(.system(.largeTitle, design: .rounded, weight: .medium))
+                    .accessibilityHidden(true)
+            }
+            Text(voice.muted && voice.ready ? "已静音" : voice.status)
+                .font(compact ? .headline : .title2)
+                .multilineTextAlignment(.center)
+                .contentTransition(.opacity)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .foregroundStyle(ink)
+    }
+
+    private var transcript: some View {
+        ScrollView {
+            LazyVStack(spacing: 12) {
+                ForEach(voice.lines) { line in
+                    CallTranscriptRow(mine: line.mine, text: line.text, oppositeMargin: 28)
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.vertical, 8)
+        }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom)
+        .onChange(of: voice.lines.last?.id) { _, id in
+            if let id { position.scrollTo(id: id, anchor: .bottom) }
+        }
+    }
+
+    private func actions(size: CGFloat) -> some View {
+        HStack(spacing: 32) {
+            Button { voice.setMuted(!voice.muted) } label: {
+                Image(systemName: voice.muted ? "mic.slash.fill" : "mic.fill")
+                    .frame(width: size, height: size)
+                    .modifier(VoiceGlassCircle())
+            }
+            .accessibilityLabel(voice.muted ? "取消静音" : "静音")
+            .disabled(!voice.ready)
+            Button(action: hangUp) {
+                Image(systemName: "phone.down.fill")
+                    .foregroundStyle(Color(red: 0.56, green: 0.14, blue: 0.16))
+                    .frame(width: size, height: size)
+                    .modifier(VoiceGlassCircle())
+            }
+            .accessibilityLabel("关闭语音对话")
+            .keyboardShortcut(.cancelAction)
+        }
+        .font(.title2)
+        .foregroundStyle(ink)
+        .buttonStyle(.plain)
     }
 }

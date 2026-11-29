@@ -17,10 +17,22 @@ struct MessageRow: View, Equatable {
     @State private var submittingOffer: (state: ViewOfferState, error: String?)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.padLayout) private var pad
 
     static func == (lhs: MessageRow, rhs: MessageRow) -> Bool { lhs.row == rhs.row && lhs.expanded == rhs.expanded && lhs.botId == rhs.botId && lhs.api.base == rhs.api.base }
 
     var body: some View {
+        message
+            .sensoryFeedback(.success, trigger: keepSucceeded) { old, new in pad != nil && !old && new }
+    }
+
+    private var keepSucceeded: Bool {
+        if case .accepted? = row.viewOffer { return true }
+        return row.keepConfirmed
+    }
+
+    @ViewBuilder
+    private var message: some View {
         switch row.role {
         case .stamp:
             Text(row.text)
@@ -46,9 +58,9 @@ struct MessageRow: View, Equatable {
     private func messageStack(mine: Bool) -> some View {
         VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
             HStack(spacing: 0) {
-                if mine { Spacer(minLength: 56) }
+                if mine { Spacer(minLength: pad?.chatBubbleMargin ?? 56) }
                 bubble(mine: mine)
-                if !mine { Spacer(minLength: 56) }
+                if !mine { Spacer(minLength: pad?.chatBubbleMargin ?? 56) }
             }
             if mine {
                 userFooter
@@ -211,10 +223,18 @@ struct MessageRow: View, Equatable {
 
     private func offerCaption(_ caption: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(caption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 6)
+            if pad != nil {
+                Label(caption, systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            } else {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            }
         }
         .buttonStyle(.plain)
     }
@@ -253,16 +273,20 @@ struct MessageRow: View, Equatable {
                     Button(label, systemImage: "square.stack.3d.up", action: send).disabled(!enabled)
                 }
                 .accessibilityAction(named: label) { if enabled { send() } }
-                HStack(spacing: 10) {
-                    if showsSending { ProgressView().controlSize(.mini) }
-                    else { Image(systemName: "arrow.left") }
-                    Text(showsSending ? "正在提交…" : row.offerAvailable ? (armed ? "松手\(label)" : state.caption) : "连接后可滑动")
-                    if enabled { keepButton(label, action: send) }
-                }
-                .font(.caption).foregroundStyle(readableSecondary)
-                if let error = displayedError {
-                    Text("\(error) · \(row.offerAvailable ? "滑动重试" : "连接后重试")")
-                        .font(.caption).foregroundStyle(.red)
+                if pad != nil {
+                    padKeepStatus(label: label, symbol: "square.grid.2x2", enabled: enabled, error: displayedError, send: send)
+                } else {
+                    HStack(spacing: 10) {
+                        if showsSending { ProgressView().controlSize(.mini) }
+                        else { Image(systemName: "arrow.left") }
+                        Text(showsSending ? "正在提交…" : row.offerAvailable ? (armed ? "松手\(label)" : state.caption) : "连接后可滑动")
+                        if enabled { keepButton(label, action: send) }
+                    }
+                    .font(.caption).foregroundStyle(readableSecondary)
+                    if let error = displayedError {
+                        Text("\(error) · \(row.offerAvailable ? "滑动重试" : "连接后重试")")
+                            .font(.caption).foregroundStyle(.red)
+                    }
                 }
             }
             .padding(.vertical, 10)
@@ -288,22 +312,65 @@ struct MessageRow: View, Equatable {
                         .disabled(!enabled)
                 }
                 .accessibilityAction(named: label) { if enabled { send() } }
-                HStack(spacing: 10) {
-                    if let error = row.offerError, !row.keepConfirmed {
-                        Text("\(error) · \(row.offerAvailable ? "滑动重试" : "连接后重试")")
-                            .font(.caption).foregroundStyle(.red)
-                    } else if destination == .panel {
-                        Label(row.offerAvailable ? "滑动加入视图" : "连接后可滑动", systemImage: "arrow.left")
-                            .font(.caption).foregroundStyle(readableSecondary)
+                if pad != nil {
+                    if row.keepConfirmed {
+                        Label(destination == .panel ? "已加入视图" : "已收藏到笔记", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(readableSecondary)
+                            .padding(.vertical, 8)
+                    } else {
+                        padKeepStatus(label: label, symbol: symbol, enabled: enabled, error: row.offerError, send: send)
                     }
-                    if destination == .panel && enabled {
-                        keepButton(row.offerError == nil ? label : "重试", action: send)
+                } else {
+                    HStack(spacing: 10) {
+                        if let error = row.offerError, !row.keepConfirmed {
+                            Text("\(error) · \(row.offerAvailable ? "滑动重试" : "连接后重试")")
+                                .font(.caption).foregroundStyle(.red)
+                        } else if destination == .panel {
+                            Label(row.offerAvailable ? "滑动加入视图" : "连接后可滑动", systemImage: "arrow.left")
+                                .font(.caption).foregroundStyle(readableSecondary)
+                        }
+                        if destination == .panel && enabled {
+                            keepButton(row.offerError == nil ? label : "重试", action: send)
+                        }
                     }
                 }
             }
             .padding(.vertical, 10)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func padKeepStatus(label: String, symbol: String, enabled: Bool, error: String?, send: @escaping () -> Void) -> some View {
+        VStack(spacing: 4) {
+            if row.sending {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在提交…")
+                }
+                .font(.caption)
+                .foregroundStyle(readableSecondary)
+                .frame(minHeight: 44)
+            } else {
+                Button(action: send) {
+                    Label(error == nil ? label : "重试", systemImage: symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .disabled(!enabled)
+            }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            } else if !row.offerAvailable {
+                Text("连接后可操作").font(.caption).foregroundStyle(readableSecondary)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 8)
     }
 
     private func keepButton(_ label: String, action: @escaping () -> Void) -> some View {

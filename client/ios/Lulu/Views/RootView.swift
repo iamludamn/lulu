@@ -23,10 +23,18 @@ struct RootView: View {
     }
 
     var body: some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            PadLayoutScope { root }
+        } else {
+            root
+        }
+    }
+
+    private var root: some View {
         let revision = model.connectionRevision
         let waiting = waitingForCovers
         let loading = loadingLayout || waiting
-        ZStack {
+        return ZStack {
             if let connection = model.connection {
                 HomeView(bot: connection.bot, api: connection.api, store: connection.store, token: model.chatToken(for: connection.api.base), mockData: model.mockData, onVisibleCovers: { visible in
                     covers.update(revision: revision) { $0.visible = visible }

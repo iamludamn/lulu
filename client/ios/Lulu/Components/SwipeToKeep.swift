@@ -22,6 +22,7 @@ struct SwipeToKeep<Content: View>: View {
     @Environment(\.keepTargets) private var targets
     @Environment(\.keepPull) private var pull
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.padLayout) private var pad
     @State private var drag: CGFloat = 0
     @State private var center: CGPoint = .zero
     @State private var flight: CGSize = .zero
@@ -35,12 +36,12 @@ struct SwipeToKeep<Content: View>: View {
     private var progress: CGFloat { min(abs(drag) / swipeThreshold, 1) }
     private var armed: Bool { abs(drag) >= swipeThreshold }
     private var showsPending: Bool {
-        guard !confirmed else { return false }
+        guard pad == nil, !confirmed else { return false }
         return (phase == .waiting && (horizontalExit || sending)) || (phase == .resting && sending)
     }
 
     private var scale: CGFloat {
-        if horizontalExit { return 1 }
+        if horizontalExit || pad != nil { return 1 }
         return switch phase {
         case .resting: reduceMotion ? 1 : 1 - 0.04 * progress
         case .flying: 0.1
@@ -51,7 +52,7 @@ struct SwipeToKeep<Content: View>: View {
 
     var body: some View {
         content(sendInPlace, armed)
-            .rotationEffect(.degrees(horizontalExit || reduceMotion ? 0 : Double(drag) / 36))
+            .rotationEffect(.degrees(horizontalExit || reduceMotion || pad != nil ? 0 : Double(drag) / 36))
             .scaleEffect(scale)
             .opacity(phase == .resting ? 1 : 0)
             .offset(x: drag + flight.width, y: flight.height)
@@ -103,7 +104,7 @@ struct SwipeToKeep<Content: View>: View {
     private func change(_ x: CGFloat) {
         guard enabled, phase == .resting else { return }
         drag = swipeOffset(x)
-        if !horizontalExit && !reduceMotion { pull(destination, progress) }
+        if pad == nil && !horizontalExit && !reduceMotion { pull(destination, progress) }
     }
 
     private func reset() {
@@ -129,6 +130,11 @@ struct SwipeToKeep<Content: View>: View {
 
     private func submit(fromSwipe: Bool) {
         guard enabled, phase == .resting, animationID == nil else { return }
+        if pad != nil {
+            reset()
+            onKeep()
+            return
+        }
         let slides = horizontalExit && fromSwipe && !reduceMotion
         let flies = !horizontalExit && fromSwipe && !reduceMotion
         let next: Phase = flies ? .flying : .fading

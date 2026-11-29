@@ -105,6 +105,61 @@ struct LongBubbleBounds: PreferenceKey {
     }
 }
 
+struct PadLongReader: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var position = ScrollPosition(idType: Int.self)
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            PadLayoutScope {
+                ReaderBody(text: text, position: $position)
+            }
+            .background(Color.paper.ignoresSafeArea())
+            .navigationTitle("全文")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button(copied ? "已拷贝" : "拷贝", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                        UIPasteboard.general.string = text
+                        copied = true
+                    }
+                }
+            }
+        }
+        .padSheet(.page)
+        .sensoryFeedback(.success, trigger: copied) { _, new in new }
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            copied = false
+        }
+    }
+
+    private struct ReaderBody: View {
+        let text: String
+        @Binding var position: ScrollPosition
+        @Environment(\.padLayout) private var pad
+
+        var body: some View {
+            ScrollView {
+                MarkdownText(text: text, selectable: true, document: true, tracksScrollPosition: true)
+                    .lineSpacing(5)
+                    .frame(maxWidth: pad?.readerWidth ?? 700, alignment: .leading)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: .infinity)
+            }
+            .scrollPosition($position, anchor: .top)
+        }
+    }
+}
+
 struct LongReader: View {
     let summary: String
     let text: String

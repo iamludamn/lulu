@@ -15,6 +15,14 @@ enum Page: Int, CaseIterable, Identifiable {
         case .gallery: "笔记"
         }
     }
+
+    var icon: String {
+        switch self {
+        case .panel: "square.grid.2x2"
+        case .chat: "bubble.left.and.bubble.right"
+        case .gallery: "note.text"
+        }
+    }
 }
 
 struct HomeView: View {
@@ -26,6 +34,9 @@ struct HomeView: View {
     @State private var page: Page
     @State private var noteStore: NoteStore
     @State private var openedNote: NoteOpening?
+    @State private var panelArtifact: ArtifactOpening?
+    @State private var panelSpaceUpdates: String?
+    @State private var dismissingPadSheet = false
     @Namespace private var noteZoom
     @State private var draft: ChatDraft
     @State private var inspector = false
@@ -42,6 +53,7 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var composing: Bool
     @Environment(\.scenePhase) private var phase
+    @Environment(\.padLayout) private var pad
 
     init(bot: BotSummary, api: Api, store: BotStore, token: String, mockData: Bool = false,
          onVisibleCovers: @escaping (Set<String>) -> Void,
@@ -57,8 +69,12 @@ struct HomeView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            homePages
+        Group {
+            if pad != nil {
+                padPages
+            } else {
+                NavigationStack { homePages }
+            }
         }
         .sensoryFeedback(.selection, trigger: page)
         .task { await noteStore.syncOnConnectivityChanges() }
@@ -83,6 +99,96 @@ struct HomeView: View {
                 if transcription.recording { transcription.cancel() }
             }
         }
+    }
+
+    private var padPages: some View {
+        ZStack {
+            TabView(selection: $page) {
+                Tab(Page.panel.title, systemImage: Page.panel.icon, value: .panel) {
+                    NavigationStack {
+                        padPage(.panel)
+                            .artifactViewer(botId: bot.id, api: api, panel: store.snapshot.panel, route: $panelArtifact)
+                    }
+                    .environment(\.requestedSpaceUpdates, $panelSpaceUpdates)
+                }
+                Tab(Page.chat.title, systemImage: Page.chat.icon, value: .chat) {
+                    NavigationStack {
+                        padPage(.chat)
+                            .artifactViewer(botId: bot.id, api: api, panel: store.snapshot.panel)
+                    }
+                }
+                Tab(Page.gallery.title, systemImage: Page.gallery.icon, value: .gallery) {
+                    NavigationStack {
+                        padPage(.gallery)
+                            .navigationDestination(item: $openedNote, destination: noteDetail)
+                            .artifactViewer(botId: bot.id, api: api, panel: store.snapshot.panel)
+                    }
+                }
+            }
+            .allowsHitTesting(!voiceOpen)
+            .accessibilityHidden(voiceOpen)
+            VoicePresentation(
+                isPresented: voiceOpen,
+                duration: reduceMotion ? 0.15 : 0.22,
+                respectsBottomSafeArea: true,
+                atmosphere: voiceOpen ? VoiceAtmosphere(muted: voice.muted, fillsCanvas: true, audioLevel: { voice.audioLevel(at: $0) }) : nil,
+                controls: voiceOpen ? PadVoiceControls(voice: voice, hangUp: hangUp) : nil
+            )
+            .ignoresSafeArea()
+            .allowsHitTesting(voiceOpen)
+            .accessibilityHidden(!voiceOpen)
+            .zIndex(1)
+        }
+        .onChange(of: page) { _, next in
+            if next != .chat { composing = false }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openSpaceUpdate)) { _ in openPendingSpaceUpdate() }
+        .onChange(of: store.snapshot.panel, initial: true) { _, _ in openPendingSpaceUpdate() }
+        .onChange(of: phase) { _, _ in openPendingSpaceUpdate() }
+        .onChange(of: voiceOpen) { _, _ in openPendingSpaceUpdate() }
+        .sheet(isPresented: $inspector, onDismiss: padSheetDismissed) { InspectorView(store: store, botId: bot.id, api: api) }
+        .sheet(item: $reading, onDismiss: padSheetDismissed) { row in
+            if let text = row.body { PadLongReader(text: text) }
+        }
+    }
+
+    private func padPage(_ item: Page) -> some View {
+        content(item)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { Wallpaper() }
+            .navigationTitle(item == .chat ? bot.name : item.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("设置", systemImage: "gearshape") { inspector = true }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("语音对话", systemImage: "phone") { openVoice() }
+                        .disabled(noteStore.mockData)
+                }
+            }
+    }
+
+    private func openPendingSpaceUpdate() {
+        guard !voiceOpen, !dismissingPadSheet, phase == .active, let id = SpacePush.shared.pendingSpace,
+              let opening = ArtifactOpening.spaceUpdate(id, in: store.snapshot.panel, showUpdates: false) else { return }
+        if inspector || reading != nil {
+            dismissingPadSheet = true
+            inspector = false
+            reading = nil
+            return
+        }
+        selectPage(.panel)
+        if panelArtifact?.space?.id != id || panelArtifact?.address != opening.address {
+            panelArtifact = opening
+        }
+        panelSpaceUpdates = id
+        SpacePush.shared.opened(id)
+    }
+
+    private func padSheetDismissed() {
+        dismissingPadSheet = false
+        openPendingSpaceUpdate()
     }
 
     private var homePages: some View {
@@ -148,23 +254,25 @@ struct HomeView: View {
             }
         }
         .toolbarVisibility(.hidden, for: .navigationBar)
-        .navigationDestination(item: $openedNote) { opening in
-            if let note = noteStore.notes.first(where: { $0.id == opening.id }) {
-                let detail = NoteDetailView(
-                    note: Binding(get: { noteStore.notes.first { $0.id == opening.id } ?? note }, set: noteStore.update),
-                    files: noteFiles, botId: bot.id, api: api, store: store,
-                    noteStore: noteStore
-                )
-                .id(opening.id)
-                if opening.fromCard {
-                    detail.navigationTransition(.zoom(sourceID: opening.id, in: noteZoom))
-                } else {
-                    detail
-                }
-            }
-        }
+        .navigationDestination(item: $openedNote, destination: noteDetail)
         .artifactViewer(botId: bot.id, api: api, panel: store.snapshot.panel)
         .sheet(isPresented: $inspector) { InspectorView(store: store, botId: bot.id, api: api) }
+    }
+
+    @ViewBuilder
+    private func noteDetail(_ opening: NoteOpening) -> some View {
+        if let note = noteStore.notes.first(where: { $0.id == opening.id }) {
+            let detail = NoteDetailView(
+                note: Binding(get: { noteStore.notes.first { $0.id == opening.id } ?? note }, set: noteStore.update),
+                files: noteFiles, botId: bot.id, api: api, store: store, noteStore: noteStore
+            )
+            .id(opening.id)
+            if opening.fromCard {
+                detail.navigationTransition(.zoom(sourceID: opening.id, in: noteZoom))
+            } else {
+                detail
+            }
+        }
     }
 
     @ViewBuilder
@@ -229,12 +337,7 @@ struct HomeView: View {
             Spacer()
             PageSwitcher(page: page, landed: landed, keepFeedback: keepFeedback, onTarget: { targets[$0] = $1 }, select: selectPage)
             Spacer()
-            Button {
-                guard !noteStore.mockData else { return }
-                composing = false
-                transcription.cancel()
-                voiceOpen = true
-            } label: {
+            Button(action: openVoice) {
                 Image(systemName: "phone.fill")
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -247,6 +350,18 @@ struct HomeView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
+    }
+
+    private func openVoice() {
+        guard !noteStore.mockData else { return }
+        composing = false
+        transcription.cancel()
+        voiceOpen = true
+    }
+
+    private func hangUp() {
+        voice.stop()
+        voiceOpen = false
     }
 
     private var voiceStatus: String { voice.muted && voice.ready ? "已静音" : voice.status }
@@ -296,7 +411,7 @@ struct HomeView: View {
                     }
                     .accessibilityLabel(voice.muted ? "取消静音" : "静音")
                     .disabled(!voice.ready)
-                    Button { voice.stop(); voiceOpen = false } label: {
+                    Button(action: hangUp) {
                         Image(systemName: "xmark")
                             .font(.system(size: 25, weight: .light))
                             .frame(width: 72, height: 72)

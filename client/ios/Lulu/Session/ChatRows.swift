@@ -66,7 +66,7 @@ private func awaiting(_ snapshot: BotStore.Snapshot, entries: [ChatEntry]) -> Bo
     return latestFinal.map { !($0 > latestPlaced) } ?? true
 }
 
-func chatRows(_ snapshot: BotStore.Snapshot, entries: [ChatEntry], keeping: Set<String>) -> [ChatRow] {
+func chatRows(_ snapshot: BotStore.Snapshot, entries: [ChatEntry], keeping: Set<String>, showsKeptCards: Bool = false) -> [ChatRow] {
     var rows: [ChatRow] = []
     var last: Date?
     let kept = keptOrigins(snapshot)
@@ -97,7 +97,7 @@ func chatRows(_ snapshot: BotStore.Snapshot, entries: [ChatEntry], keeping: Set<
         switch item {
         case .entry(let entry):
             let viewOffer = spaceStates[entry.id] ?? scheduleOfferState(entry, panel: snapshot.panel)
-            if entry.card != nil && viewOffer == nil && kept.contains(entry.id) && !keeping.contains(entry.id) { continue }
+            if !showsKeptCards && entry.card != nil && viewOffer == nil && kept.contains(entry.id) && !keeping.contains(entry.id) { continue }
             stamp(entry.time, before: entry.id)
             var row = ChatRow(id: entry.id, role: entry.role == .user ? .user : .assistant, text: entry.text)
             row.body = entry.body

@@ -34,6 +34,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .padFormColumn()
         .navigationTitle("服务器")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {

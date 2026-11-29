@@ -15,6 +15,7 @@ struct PanelView: View {
     let onCompose: () -> Void
     let onVisibleCovers: (Set<String>) -> Void
     @Environment(\.topInset) private var topInset
+    @Environment(\.padLayout) private var pad
 
     private static let ideas = ["今天 18:30 提醒我取快递", "做一份出发前的待办清单"]
 
@@ -22,17 +23,19 @@ struct PanelView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 19) {
                 HomePageHeading(title: widgets.isEmpty ? "视图" : "四时风物", subtitle: "关注事项")
-                    .frame(maxWidth: 740)
+                    .frame(maxWidth: pad?.panelWidth ?? 740)
                     .padding(.horizontal, 18)
                     .frame(maxWidth: .infinity)
                 if widgets.isEmpty {
                     empty
+                } else if let pad {
+                    padGrid(pad)
                 } else {
                     LazyVStack(spacing: 12) {
                         ForEach(rows(widgets), id: \.first!.id) { row in
                             HStack(alignment: .top, spacing: 12) {
                                 ForEach(row) { widget in
-                                    WidgetCard(widget: widget, update: spaceUpdates[widget.id], botId: botId, api: api, onPrompt: onPrompt, onDrop: onDrop, onCheck: { onCheck(widget.id, $0, $1) })
+                                    card(widget)
                                 }
                                 if row.count == 1 && row[0].size == .s && !row[0].isSpace { Color.clear.frame(maxWidth: .infinity) }
                             }
@@ -53,6 +56,36 @@ struct PanelView: View {
         }
         .contentMargins(.top, topInset, for: .scrollContent)
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+    }
+
+    private func padGrid(_ layout: PadLayout) -> some View {
+        let spacing: CGFloat = 16
+        let gutter: CGFloat = 18
+        let columns = layout.panelColumns
+        let width = max(0, (layout.panelWidth - 2 * gutter - CGFloat(columns - 1) * spacing) / CGFloat(columns))
+        let span: (PanelWidget) -> Int = { layout.panelSpan(small: $0.size == .s, space: $0.isSpace) }
+        return LazyVStack(spacing: spacing) {
+            ForEach(layout.panelRows(widgets, span: span), id: \.first!.id) { row in
+                HStack(alignment: .top, spacing: spacing) {
+                    ForEach(row) { widget in
+                        let occupied = span(widget)
+                        card(widget)
+                            .frame(width: width * CGFloat(occupied) + spacing * CGFloat(occupied - 1))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .scrollTargetLayout()
+        .padding(.horizontal, gutter)
+        .padding(.bottom, 32)
+        .frame(maxWidth: layout.panelWidth)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func card(_ widget: PanelWidget) -> some View {
+        WidgetCard(widget: widget, update: spaceUpdates[widget.id], botId: botId, api: api,
+                   onPrompt: onPrompt, onDrop: onDrop, onCheck: { onCheck(widget.id, $0, $1) })
     }
 
     private var composer: some View {
@@ -78,6 +111,8 @@ struct PanelView: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
         .padding(.bottom, 4)
+        .frame(maxWidth: pad?.chatWidth ?? .infinity)
+        .frame(maxWidth: .infinity)
     }
 
     private func rows(_ widgets: [PanelWidget]) -> [[PanelWidget]] {
@@ -94,7 +129,8 @@ struct PanelView: View {
 
     private var empty: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("在对话里告诉 \(botName) 想关注什么。它发来的组件卡片，左滑就能放到这里。")
+            Text(pad == nil ? "在对话里告诉 \(botName) 想关注什么。它发来的组件卡片，左滑就能放到这里。" :
+                    "在对话里告诉 \(botName) 想关注什么，然后把它发来的组件加入视图。")
                 .font(.title3)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {
@@ -120,6 +156,7 @@ struct WidgetFace: View {
     var interactive = false
     var onPrompt: (String) -> Void = { _ in }
     var onCheck: (Int, Bool) -> Void = { _, _ in }
+    @Environment(\.padLayout) private var pad
 
     static let spaceHeight: CGFloat = 328
 
@@ -132,6 +169,7 @@ struct WidgetFace: View {
 
     private var height: CGFloat? {
         if widget.isSpace { return Self.spaceHeight }
+        if pad != nil { return nil }
         if checklistCount != nil || isSchedule { return nil }
         return switch widget.size {
         case .s, .m: 158
@@ -141,6 +179,7 @@ struct WidgetFace: View {
 
     private var minHeight: CGFloat? {
         if widget.isSpace { return Self.spaceHeight }
+        if pad != nil && widget.size != .l && checklistCount == nil && !isSchedule { return 158 }
         return widget.size == .l && checklistCount == nil && !isSchedule ? 300 : nil
     }
 
@@ -156,23 +195,21 @@ struct WidgetFace: View {
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
-            if let icon = widget.icon ?? (widget.isSpace ? "square.stack.3d.up" : nil) {
-                Image(systemName: icon).foregroundStyle(widget.tone?.color ?? .secondary)
-            }
-            Text(widget.title).lineLimit(1)
-            Spacer(minLength: 4)
-            if widget.isSpace {
-                Text("Space")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Color.accentColor.opacity(0.14), in: .capsule)
+        let layout = pad != nil ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
+            if pad != nil {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    icon
+                    Text(widget.title)
+                }
+            } else {
+                icon
+                Text(widget.title).lineLimit(1)
+                Spacer(minLength: 4)
             }
             if let checklistCount {
                 Text("还剩 \(checklistCount) 项").font(.caption.monospacedDigit())
-            } else if widget.size != .s || widget.isSpace, let updatedAt = widget.updatedAt {
+            } else if widget.size != .s, let updatedAt = widget.updatedAt {
                 Text(Date(timeIntervalSince1970: updatedAt / 1000), format: .relative(presentation: .named))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
@@ -180,6 +217,13 @@ struct WidgetFace: View {
         }
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        if let icon = widget.icon {
+            Image(systemName: icon).foregroundStyle(widget.tone?.color ?? .secondary)
+        }
     }
 }
 

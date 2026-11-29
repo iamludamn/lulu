@@ -154,6 +154,7 @@ struct MarkdownText: View, Equatable {
     var document = false
     var airy = false
     var section: MarkdownBlock.Content? = nil
+    var tracksScrollPosition = false
 
     var body: some View {
         if selectable {
@@ -170,6 +171,7 @@ struct MarkdownText: View, Equatable {
                 view(block).padding(.top, index == 0 ? 0 : gap(blocks[index - 1], block))
             }
         }
+        .scrollTargetLayout(isEnabled: tracksScrollPosition)
     }
 
     private func gap(_ previous: Block, _ next: Block) -> CGFloat {

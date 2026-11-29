@@ -66,11 +66,22 @@ struct NoteGalleryView: View {
     let onDropFile: (String) -> Void
     @State private var query = ""
     @State private var previewFile: NoteFile?
+    @State private var showsSearch = false
+    @State private var galleryPosition = ScrollPosition(idType: String.self)
+    @FocusState private var searchFocused: Bool
     @Environment(\.topInset) private var topInset
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openArtifact) private var openArtifact
+    @Environment(\.padLayout) private var pad
 
     private static let locale = Locale(identifier: "zh_CN")
+    private var columns: [GridItem] {
+        if let pad {
+            return Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .top), count: pad.galleryColumns)
+        }
+        return [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 160 : 102), spacing: 10, alignment: .top)]
+    }
+
     private var entries: [NoteGalleryEntry] {
         let all = noteStore.notes.map(NoteGalleryEntry.note) + files.map(NoteGalleryEntry.file)
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -90,9 +101,11 @@ struct NoteGalleryView: View {
         if !pinned.isEmpty { groups.insert((key: "置顶", value: pinned), at: 0) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("笔记")
-                    .font(.largeTitle.bold())
-                    .accessibilityAddTraits(.isHeader)
+                if pad == nil {
+                    Text("笔记")
+                        .font(.largeTitle.bold())
+                        .accessibilityAddTraits(.isHeader)
+                }
                 if let error = noteStore.syncError {
                     if noteStore.recoveryError != nil {
                         Label(error, systemImage: "exclamationmark.triangle")
@@ -118,66 +131,127 @@ struct NoteGalleryView: View {
                         ContentUnavailableView.search(text: query)
                     }
                 }
-                ForEach(groups, id: \.key) { group in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(group.key).font(.headline).accessibilityAddTraits(.isHeader)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 160 : 102), spacing: 10, alignment: .top)],
-                                  alignment: .leading, spacing: 14) {
-                            ForEach(group.value) { entry in
-                                entryButton(entry)
+                if pad != nil {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                        ForEach(groups, id: \.key) { group in
+                            Section {
+                                ForEach(group.value) { entry in entryButton(entry).id(entry.id) }
+                            } header: {
+                                Text(group.key)
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                        }
+                    }
+                    .scrollTargetLayout()
+                } else {
+                    ForEach(groups, id: \.key) { group in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(group.key).font(.headline).accessibilityAddTraits(.isHeader)
+                            LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+                                ForEach(group.value) { entry in entryButton(entry) }
                             }
                         }
                     }
                 }
             }
-            .frame(maxWidth: 740)
+            .frame(maxWidth: pad.map { max(0, $0.galleryWidth - 32) } ?? 740)
             .padding(.horizontal, 16)
             .padding(.top, 7)
         }
+        .scrollPosition($galleryPosition, anchor: .top)
+        .onChange(of: query) { _, _ in
+            if pad != nil { galleryPosition.scrollTo(edge: .top) }
+        }
         .contentMargins(.top, topInset, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if pad?.galleryToolbar == true && (showsSearch || !query.isEmpty) {
+                searchField
+                    .frame(maxWidth: 480)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack(alignment: .center, spacing: 9) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("搜索笔记", text: $query)
-                    if !query.isEmpty {
-                        Button {
-                            query = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 44, height: noteToolbarButtonSize)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("清除搜索")
+            if pad?.galleryToolbar != true {
+                HStack(alignment: .center, spacing: 9) {
+                    searchField
+                    if pad != nil {
+                        newNoteButton.keyboardShortcut("n", modifiers: .command)
+                    } else {
+                        newNoteButton
                     }
                 }
-                .padding(.leading, 13)
-                .padding(.trailing, query.isEmpty ? 13 : 2)
-                .frame(height: noteToolbarButtonSize)
-                .contentShape(.capsule)
-                .glassEffect(.regular, in: .capsule)
-                Button(action: newNote) {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(noteStore.recoveryError == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-                        .offset(x: -1, y: -1)
-                        .frame(width: noteToolbarButtonSize, height: noteToolbarButtonSize)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("新建笔记")
-                .disabled(noteStore.recoveryError != nil)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 7)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 7)
+        }
+        .toolbar {
+            if pad?.galleryToolbar == true {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("搜索笔记", systemImage: "magnifyingglass", action: focusSearch)
+                        .keyboardShortcut("f", modifiers: .command)
+                    Button("新建笔记", systemImage: "square.and.pencil", action: newNote)
+                        .keyboardShortcut("n", modifiers: .command)
+                        .disabled(noteStore.recoveryError != nil)
+                }
+            }
         }
         .refreshable { await noteStore.retrySync() }
         .sheet(item: $previewFile) { NoteMockFileSheet(file: $0, botId: botId, api: api) }
         .tint(.primary)
+    }
+
+    private var controlSize: CGFloat { pad == nil ? noteToolbarButtonSize : 44 }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("搜索笔记", text: $query)
+                .focused($searchFocused)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: controlSize)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.leading, 13)
+        .padding(.trailing, query.isEmpty ? 13 : 2)
+        .frame(height: controlSize)
+        .contentShape(.capsule)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    private var newNoteButton: some View {
+        Button(action: newNote) {
+            Image(systemName: "square.and.pencil")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(noteStore.recoveryError == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                .offset(x: -1, y: -1)
+                .frame(width: controlSize, height: controlSize)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel("新建笔记")
+        .disabled(noteStore.recoveryError != nil)
+    }
+
+    private func focusSearch() {
+        showsSearch = true
+        Task { @MainActor in
+            await Task.yield()
+            searchFocused = true
+        }
     }
 
     private func galleryCard(_ entry: NoteGalleryEntry) -> some View {
@@ -185,7 +259,7 @@ struct NoteGalleryView: View {
         let isPinned = noteStore.pinnedIDs.contains(entry.id)
         let status = cardStatus(entry)
         let thumbnailShape = RoundedRectangle(cornerRadius: 11)
-        let thumbnail = Group {
+        let preview = Group {
             switch entry {
             case .note(let note):
                 NoteThumbnail(note: note)
@@ -193,7 +267,14 @@ struct NoteGalleryView: View {
                 NoteFilePreview(file: file, botId: botId, api: api, compact: true)
             }
         }
-        .frame(height: 102)
+        let thumbnail = Group {
+            if pad != nil {
+                Color.clear.aspectRatio(1.18, contentMode: .fit)
+                    .overlay { preview }
+            } else {
+                preview.frame(height: 102)
+            }
+        }
         .frame(maxWidth: .infinity)
         .background(Color.paper)
         .clipShape(thumbnailShape)
@@ -209,7 +290,7 @@ struct NoteGalleryView: View {
             }
             Text(entry.title)
                 .font(.footnote.weight(.semibold))
-                .lineLimit(1)
+                .lineLimit(pad == nil ? 1 : 2)
             HStack(spacing: 5) {
                 if isPinned { Image(systemName: "pin.fill") }
                 Text(time)
@@ -361,14 +442,20 @@ struct NoteDetailView: View {
     @State private var notice: String?
     @State private var continuationID = UUID()
     @State private var fileInsertion: Note.InsertionPoint?
-    @State private var showsFiles = false
+    @State private var sheet: EditorSheet?
     @State private var importsFile = false
-    @State private var showsConflict = false
+    @State private var editorHandle = NoteMarkdownEditor.Handle()
     @State private var downloads = ArtifactDownloads()
     @State private var previewDocument: ArtifactAddress?
     @State private var previewFile: DownloadedArtifact?
     @State private var previewURL: URL?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.padLayout) private var pad
+
+    private enum EditorSheet: Identifiable {
+        case attachment, conflict
+        var id: Self { self }
+    }
 
     private struct ParagraphEdit {
         let id = UUID()
@@ -403,6 +490,7 @@ struct NoteDetailView: View {
                     TextField("新笔记", text: $note.title, axis: .vertical)
                         .font(.title.bold())
                         .focused($titleFocused)
+                        .frame(minHeight: pad == nil ? nil : 44, alignment: .leading)
                         .disabled(dictating)
                         .accessibilityLabel("笔记标题")
                     ForEach(editorBlocks) { block in
@@ -419,7 +507,7 @@ struct NoteDetailView: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .frame(maxWidth: 660)
+                .frame(maxWidth: pad?.noteWidth ?? 660)
                 .padding(.horizontal, 22)
                 .padding(.top, 4)
                 .padding(.bottom, 16)
@@ -434,7 +522,7 @@ struct NoteDetailView: View {
             NoteComposer(transcription: transcription, voiceAvailable: store.snapshot.link == .online,
                          dictating: dictating, uploading: uploading, onAttach: { chooseFile(currentInsertionPoint) },
                          onMicrophone: toggleVoice, onCancelVoice: cancelVoice)
-                .frame(maxWidth: 660)
+                .frame(maxWidth: pad?.noteWidth ?? 660)
                 .frame(maxWidth: .infinity)
         }
         .background(Color.paper.ignoresSafeArea())
@@ -476,8 +564,12 @@ struct NoteDetailView: View {
             cancelVoice()
             downloads.cancel()
         }
-        .sheet(isPresented: $showsFiles) { filePicker }
-        .sheet(isPresented: $showsConflict) { conflictSheet }
+        .sheet(item: $sheet) { item in
+            switch item {
+            case .attachment: filePicker
+            case .conflict: conflictSheet
+            }
+        }
         .navigationDestination(item: $previewDocument) { address in
             ArtifactPage(item: address, space: nil, botId: botId, api: api, updates: nil)
         }
@@ -514,7 +606,7 @@ struct NoteDetailView: View {
                 Button {
                     cancelVoice()
                     finishEditing()
-                    showsConflict = true
+                    sheet = .conflict
                 } label: {
                     HStack(spacing: 8) {
                         Label(noteStore.conflicts[note.id] == nil ? "等待获取云端版本" : "云端有更新，本地编辑已保留",
@@ -522,6 +614,8 @@ struct NoteDetailView: View {
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right")
                     }
+                    .frame(minHeight: pad == nil ? nil : 44)
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .padding(11)
@@ -587,13 +681,14 @@ struct NoteDetailView: View {
                     }
                 }
             }
+            .padFormColumn()
             .navigationTitle("处理版本冲突")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { showsConflict = false } }
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { sheet = nil } }
             }
         }
-        .presentationDetents([.medium, .large])
+        .padSheet(.form, phoneDetents: [.medium, .large])
         .tint(.primary)
     }
 
@@ -601,7 +696,7 @@ struct NoteDetailView: View {
         let id = note.id
         if keepCopy { noteStore.saveLocalAsCopy(id) }
         else { noteStore.adoptCloudVersion(id) }
-        if !noteStore.hasConflict(id) { showsConflict = false }
+        if !noteStore.hasConflict(id) { sheet = nil }
     }
 
     private func toggleVoice() {
@@ -672,7 +767,11 @@ struct NoteDetailView: View {
 
     private func finishEditing() {
         if editing != nil {
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            if pad != nil {
+                editorHandle.resign()
+            } else {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
         }
         titleFocused = false
         editing = nil
@@ -726,7 +825,7 @@ struct NoteDetailView: View {
         guard !dictating, !uploading else { return }
         fileInsertion = point
         finishEditing()
-        showsFiles = true
+        sheet = .attachment
     }
 
     private func paste(_ clipboard: UIPasteboard, at point: Note.InsertionPoint?) -> Bool {
@@ -829,7 +928,7 @@ struct NoteDetailView: View {
     private func taskButton(_ done: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                .frame(width: 28, height: 28)
+                .frame(width: pad == nil ? 28 : 44, height: pad == nil ? 28 : 44)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -851,6 +950,7 @@ struct NoteDetailView: View {
                     markdownPreview(edit.before, in: block)
                     NoteMarkdownEditor(text: edit.text, selection: selection, label: "编辑 Markdown",
                                        dictating: dictationPoint?.editor == edit.id, dictation: partial,
+                                       handle: pad == nil ? nil : editorHandle,
                                        onText: { changeParagraph(edit.id, text: $0, selection: $1) },
                                        onSelection: { if editing?.id == edit.id { selection = $0 } },
                                        onEnd: { if editing?.id == edit.id { editing = nil } },
@@ -951,7 +1051,7 @@ struct NoteDetailView: View {
                         ForEach(files) { file in
                             Button {
                                 note.insertFile(file.id, at: fileInsertion)
-                                showsFiles = false
+                                sheet = nil
                             } label: {
                                 Label(file.title, systemImage: "doc")
                             }
@@ -960,32 +1060,36 @@ struct NoteDetailView: View {
                     }
                 }
             }
+            .padFormColumn()
             .navigationTitle("插入附件")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { showsFiles = false } }
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { sheet = nil } }
             }
             .fileImporter(isPresented: $importsFile, allowedContentTypes: [.data]) { result in
                 switch result {
                 case .success(let url):
-                    showsFiles = false
+                    sheet = nil
                     do { try uploadFile(at: url, insertingAt: fileInsertion) }
                     catch { notice = "无法读取所选文件" }
                 case .failure:
-                    showsFiles = false
+                    sheet = nil
                     notice = "无法读取所选文件"
                 }
             }
         }
+        .padSheet(.form)
         .tint(.primary)
     }
 }
 
 private struct NoteEditTarget: ViewModifier {
     let edit: () -> Void
+    @Environment(\.padLayout) private var pad
 
     func body(content: Content) -> some View {
         content.frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: pad == nil ? nil : 44)
             .contentShape(.rect)
             .onTapGesture(perform: edit)
             .accessibilityAction(named: Text("编辑此段"), edit)
@@ -1012,6 +1116,7 @@ private struct NoteMockFileSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
+        .padSheet(.page)
     }
 }
 

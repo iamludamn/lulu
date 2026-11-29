@@ -14,6 +14,7 @@ struct Composer: View {
     let onSend: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.padLayout) private var pad
     @State private var listening = false
     @State private var showPreparation = false
     private enum VoiceTarget { case send, text, cancel }
@@ -68,14 +69,7 @@ struct Composer: View {
                         }
                     }
                 if canSend {
-                    Button(action: onSend) {
-                        Image(systemName: "arrow.up")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(Color.accentColor, in: .circle)
-                    }
-                    .buttonStyle(.plain)
+                    sendButton
                     .padding(7)
                     .transition(.asymmetric(
                         insertion: reduceMotion ? .opacity : .scale.combined(with: .opacity),
@@ -139,6 +133,23 @@ struct Composer: View {
             if phase == .background { revokeListening() }
         }
         .onDisappear { revokeListening() }
+    }
+
+    @ViewBuilder
+    private var sendButton: some View {
+        let button = Button(action: onSend) {
+            Image(systemName: "arrow.up")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .background(Color.accentColor, in: .circle)
+        }
+        .buttonStyle(.plain)
+        if pad != nil {
+            button.keyboardShortcut(.return, modifiers: .command)
+        } else {
+            button
+        }
     }
 
     private func showNotice(_ message: String) {

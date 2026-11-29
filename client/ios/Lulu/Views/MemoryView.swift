@@ -33,6 +33,7 @@ struct MemoryView: View {
                     }
                 }
             }
+            .padFormColumn()
         }
         .navigationTitle("记忆")
         .navigationBarTitleDisplayMode(.inline)
