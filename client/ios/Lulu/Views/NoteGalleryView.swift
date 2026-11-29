@@ -157,14 +157,16 @@ struct NoteGalleryView: View {
                 }
             }
             .frame(maxWidth: pad.map { max(0, $0.galleryWidth - 32) } ?? 740)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, pad == nil ? 16 : 0)
             .padding(.top, 7)
+            .frame(maxWidth: pad == nil ? nil : .infinity)
         }
         .scrollPosition($galleryPosition, anchor: .top)
         .onChange(of: query) { _, _ in
             if pad != nil { galleryPosition.scrollTo(edge: .top) }
         }
         .contentMargins(.top, topInset, for: .scrollContent)
+        .contentMargins(.horizontal, pad == nil ? 0 : 16, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .top, spacing: 0) {
             if pad?.galleryToolbar == true && (showsSearch || !query.isEmpty) {

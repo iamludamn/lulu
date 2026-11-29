@@ -101,7 +101,7 @@ struct ChatView: View {
                 }
             }
             .defaultScrollAnchor(.bottom)
-            .defaultScrollAnchor(pad == nil ? nil : .top, for: .alignment)
+            .defaultScrollAnchor(pad == nil ? .bottom : .top, for: .alignment)
             .defaultScrollAnchor(revealAnchor == nil && bottomState.pinned ? .bottom : nil, for: .sizeChanges)
             .scrollClipDisabled(pad == nil)
             .scrollDismissesKeyboard(.interactively)
