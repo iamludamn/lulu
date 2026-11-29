@@ -44,8 +44,8 @@ public final class BotStore {
     }
     public var onVoiceEvent: ((JSONValue) -> Void)?
     public var onVoiceError: ((String) -> Void)?
-    public var onASREvent: ((JSONValue) -> Void)?
-    public var onASRError: ((String) -> Void)?
+    @ObservationIgnored private var onASREvent: ((JSONValue) -> Void)?
+    @ObservationIgnored private var onASRError: ((String) -> Void)?
     private var asrRequestId: String?
     private var voiceRequestId: String?
     public enum HistoryLoad: Equatable, Sendable {
@@ -103,7 +103,7 @@ public final class BotStore {
 
     public func stop() {
         onVoiceError?("连接已关闭，语音通话已结束")
-        onASRError?("连接已关闭，语音识别已取消")
+        endASR("连接已关闭，语音识别已取消")
         failPendingKeeps("连接已关闭，请重试")
         running = false
         restoration?.cancel()
@@ -142,9 +142,15 @@ public final class BotStore {
         transmit(["type": "history.load", "requestId": requestId, "before": before])
     }
 
-    public func submit(_ content: String) { dispatch(Command(.submit(content))) }
-    public func startASR(_ id: String) {
+    public func submit(_ content: String) {
+        dispatch(Command(.submit(content)))
+    }
+
+    public func startASR(_ id: String, onEvent: @escaping (JSONValue) -> Void, onError: @escaping (String) -> Void) {
+        endASR("已开始新的听写")
         asrRequestId = id
+        onASREvent = onEvent
+        onASRError = onError
         transmit(["type": "asr.start", "requestId": id])
     }
     public func sendASRAudio(_ data: Data, session: String) {
@@ -152,12 +158,23 @@ public final class BotStore {
         transmit(["type": "asr.audio", "requestId": session, "audio": data.base64EncodedString()])
     }
     public func finishASR(_ id: String) {
+        guard asrRequestId == id else { return }
         transmit(["type": "asr.finish", "requestId": id])
     }
     public func cancelASR(_ id: String) {
-        if asrRequestId == id { asrRequestId = nil }
-        transmit(["type": "asr.cancel", "requestId": id])
+        guard asrRequestId == id else { return }
+        asrRequestId = nil
+        onASREvent = nil
+        onASRError = nil
+        if snapshot.link == .online { transmit(["type": "asr.cancel", "requestId": id]) }
     }
+
+    private func endASR(_ message: String) {
+        let callback = onASRError
+        if let id = asrRequestId { cancelASR(id) }
+        callback?(message)
+    }
+
     public func startVoice() {
         NSLog("LuluVoice sending start link=%@", String(describing: snapshot.link))
         let id = newId()
@@ -346,7 +363,7 @@ public final class BotStore {
         if historyRequest != nil { finishHistory("连接已中断") }
         cancelSubmitTimers()
         task.cancel(with: .goingAway, reason: nil)
-        onASRError?("连接已断开，语音识别已取消")
+        endASR("连接已断开，语音识别已取消")
         if onVoiceEvent != nil { onVoiceError?("连接已断开，语音通话已结束") }
         guard running, !notFound else { return }
         let delay = min(15.0, 0.5 * pow(2, Double(attempts)))
@@ -422,8 +439,11 @@ public final class BotStore {
         case .models(let config): snapshot.models = config
         case .voice(let event):
             if event["type"]?.string == "voice.state" { NSLog("LuluVoice store state %@ callback=%d", event["state"]?.string ?? "", onVoiceEvent != nil) }
-            if event["type"]?.string?.hasPrefix("asr.") == true { onASREvent?(event) }
-            else { onVoiceEvent?(event) }
+            if event["type"]?.string?.hasPrefix("asr.") == true {
+                if event["sessionId"]?.string == asrRequestId { onASREvent?(event) }
+            } else {
+                onVoiceEvent?(event)
+            }
         case .result(let requestId, let error):
             if requestId == asrRequestId {
                 if let error { onASRError?(error) }
@@ -494,7 +514,10 @@ public final class BotStore {
     private func send(_ command: Command) {
         let id = command.requestId
         guard snapshot.link == .online, task != nil else {
-            if case .keep = command.kind { failRequest(id, "当前未连接，请重试") }
+            switch command.kind {
+            case .keep: failRequest(id, "当前未连接，请重试")
+            default: break
+            }
             return
         }
         switch command.kind {

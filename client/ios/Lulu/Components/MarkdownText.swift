@@ -1,3 +1,4 @@
+import LuluKit
 import SwiftUI
 
 private enum Block {
@@ -8,6 +9,21 @@ private enum Block {
     case rule
     case code(language: String, body: String)
     case table([[String]])
+}
+
+private extension Block {
+    init(_ content: MarkdownBlock.Content) {
+        switch content {
+        case .paragraph(let text): self = .paragraph(text)
+        case .heading(let level, let text): self = .heading(level: level, text: text)
+        case .item(let marker, let depth, let text): self = .item(marker: marker, depth: depth, text: text, checked: nil)
+        case .task(let done, let depth, let text, _): self = .item(marker: "", depth: depth, text: text, checked: done)
+        case .quote(let text): self = .quote(text)
+        case .rule: self = .rule
+        case .code(let language, let body): self = .code(language: language, body: body)
+        case .table(let rows): self = .table(rows)
+        }
+    }
 }
 
 private func parse(_ text: String) -> [Block] {
@@ -106,7 +122,7 @@ private func cells(of lines: [String]) -> [[String]] {
     }
 }
 
-private func inline(_ text: String) -> AttributedString {
+func markdownInline(_ text: String) -> AttributedString {
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
     var result = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     let code = result.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range)
@@ -137,6 +153,7 @@ struct MarkdownText: View, Equatable {
     var selectable = false
     var document = false
     var airy = false
+    var section: MarkdownBlock.Content? = nil
 
     var body: some View {
         if selectable {
@@ -147,7 +164,7 @@ struct MarkdownText: View, Equatable {
     }
 
     private var content: some View {
-        let blocks = parse(text)
+        let blocks = section.map { [Block($0)] } ?? parse(text)
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 view(block).padding(.top, index == 0 ? 0 : gap(blocks[index - 1], block))
@@ -178,9 +195,9 @@ struct MarkdownText: View, Equatable {
     private func view(_ block: Block) -> some View {
         switch block {
         case .paragraph(let text):
-            Text(inline(text))
+            Text(markdownInline(text))
         case .heading(let level, let text):
-            Text(inline(text)).font(headingFont(level))
+            Text(markdownInline(text)).font(headingFont(level))
         case .item(let marker, let depth, let text, let checked):
             HStack(alignment: .firstTextBaseline, spacing: document ? 10 : 6) {
                 if let checked {
@@ -190,13 +207,13 @@ struct MarkdownText: View, Equatable {
                 } else {
                     Text(marker).monospacedDigit().foregroundStyle(.secondary)
                 }
-                Text(inline(text))
+                Text(markdownInline(text))
             }
             .padding(.leading, CGFloat(depth) * (document ? 22 : 16))
         case .quote(let text):
             HStack(spacing: document ? 14 : 8) {
                 Capsule().fill(document ? AnyShapeStyle(Color.accentColor.opacity(0.6)) : AnyShapeStyle(.tertiary)).frame(width: 3)
-                Text(inline(text)).foregroundStyle(.secondary).italic(document)
+                Text(markdownInline(text)).foregroundStyle(.secondary).italic(document)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .rule:
@@ -209,7 +226,7 @@ struct MarkdownText: View, Equatable {
                     ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                Text(inline(cell)).fontWeight(index == 0 ? .semibold : .regular)
+                                Text(markdownInline(cell)).fontWeight(index == 0 ? .semibold : .regular)
                             }
                         }
                         if index == 0 { Divider().gridCellColumns(max(row.count, 1)) }

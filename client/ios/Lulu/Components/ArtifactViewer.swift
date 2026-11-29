@@ -24,7 +24,7 @@ private struct ArtifactOpening: Hashable {
     var space: SpaceOpening?
 }
 
-private struct ArtifactPage: View {
+struct ArtifactPage: View {
     let item: ArtifactAddress
     let space: SpaceOpening?
     let botId: String

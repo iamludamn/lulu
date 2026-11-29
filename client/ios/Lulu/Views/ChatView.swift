@@ -51,11 +51,12 @@ struct ChatView: View {
                         historyControl(rows, start: start, firstMessage: firstMessage)
                     }
                     ForEach(rows[start...]) { row in
-                        MessageRow(row: row, store: store, botId: bot.id, api: api, expanded: row.id == reading?.id, onRead: { reading = $0 }, onOpen: openArtifact, onKept: onKept) { hold in
+                        MessageRow(row: row, store: store, botId: bot.id, api: api, expanded: row.id == reading?.id,
+                                   onRead: { reading = $0 }, onOpen: openArtifact, onKept: onKept) { hold in
                             if hold { keeping.insert(row.id) }
                             else { keeping.remove(row.id) }
                         }
-                            .equatable()
+                        .equatable()
                             .padding(.bottom, row.tail && row.id != rows.last?.id ? 12 : 0)
                             .background {
                                 if row.id == measuredRow {
@@ -185,6 +186,7 @@ struct ChatView: View {
                         updateBottomState()
                         settleLatest()
                     }
+                    .modifier(ComposerKeyboardAvoidance(focused: composing.wrappedValue))
             }
         }
         .overlay {
@@ -278,9 +280,7 @@ struct ChatView: View {
 
     private func transcribed(_ text: String, sendImmediately: Bool) {
         if sendImmediately {
-            followLatest()
-            sent += 1
-            store.submit(text)
+            submit(text, clearDraft: false)
         } else {
             draft += text
             composing.wrappedValue = true
@@ -289,11 +289,15 @@ struct ChatView: View {
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        submit(text, clearDraft: true)
+    }
+
+    private func submit(_ text: String, clearDraft: Bool) {
         guard !text.isEmpty else { return }
         followLatest()
-        sent += 1
         store.submit(text)
-        draft = ""
+        sent += 1
+        if clearDraft { draft = "" }
     }
 
     private func historyControl(_ rows: [ChatRow], start: Int, firstMessage: String?) -> some View {

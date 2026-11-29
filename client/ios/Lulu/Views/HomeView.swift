@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 
 enum Page: Int, CaseIterable, Identifiable {
-    case panel, chat, assets
+    case panel, chat, gallery
 
     var id: Int { rawValue }
 
@@ -12,7 +12,7 @@ enum Page: Int, CaseIterable, Identifiable {
         switch self {
         case .panel: "视图"
         case .chat: "对话"
-        case .assets: "资产"
+        case .gallery: "笔记"
         }
     }
 }
@@ -23,7 +23,10 @@ struct HomeView: View {
     let store: BotStore
     let onVisibleCovers: (Set<String>) -> Void
     let onCoverSettled: (StartupSpaceCover) -> Void
-    @State private var page = Page.panel
+    @State private var page: Page
+    @State private var noteStore: NoteStore
+    @State private var openedNote: NoteOpening?
+    @Namespace private var noteZoom
     @State private var draft: ChatDraft
     @State private var inspector = false
     @State private var landed: Page?
@@ -40,7 +43,7 @@ struct HomeView: View {
     @FocusState private var composing: Bool
     @Environment(\.scenePhase) private var phase
 
-    init(bot: BotSummary, api: Api, store: BotStore,
+    init(bot: BotSummary, api: Api, store: BotStore, token: String, mockData: Bool = false,
          onVisibleCovers: @escaping (Set<String>) -> Void,
          onCoverSettled: @escaping (StartupSpaceCover) -> Void) {
         self.bot = bot
@@ -49,9 +52,40 @@ struct HomeView: View {
         self.onVisibleCovers = onVisibleCovers
         self.onCoverSettled = onCoverSettled
         _draft = State(initialValue: ChatDraft(botId: bot.id))
+        _page = State(initialValue: mockData ? .chat : .panel)
+        _noteStore = State(initialValue: NoteStore(mockData: mockData, api: api, bot: bot.id, token: token))
     }
 
     var body: some View {
+        NavigationStack {
+            homePages
+        }
+        .sensoryFeedback(.selection, trigger: page)
+        .task { await noteStore.syncOnConnectivityChanges() }
+        .task(id: voiceOpen) {
+            if voiceOpen { await voice.start(store) }
+        }
+        .onDisappear { draft.flush(); transcription.cancel(); voice.stop() }
+        .onChange(of: store.snapshot.halt) { _, halt in
+            guard halt != nil else { return }
+            composing = false
+            reading = nil
+            readerFrame = nil
+        }
+        .onChange(of: phase) { _, next in
+            guard !noteStore.mockData else { return }
+            if next == .active {
+                Task { await noteStore.refresh() }
+            } else if next == .background {
+                draft.flush()
+                voice.stop()
+                voiceOpen = false
+                if transcription.recording { transcription.cancel() }
+            }
+        }
+    }
+
+    private var homePages: some View {
         ZStack {
             Wallpaper()
             TabView(selection: $page) {
@@ -113,36 +147,29 @@ struct HomeView: View {
                 .ignoresSafeArea()
             }
         }
-        .artifactViewer(botId: bot.id, api: api, panel: store.snapshot.panel)
-        .sheet(isPresented: $inspector) { InspectorView(store: store, botId: bot.id, api: api) }
-        .sensoryFeedback(.selection, trigger: page)
-        .task { store.start(); await SpacePush.shared.connect(api: api, botId: bot.id) }
-        .task(id: voiceOpen) {
-            if voiceOpen { await voice.start(store) }
-        }
-        .onDisappear { draft.flush(); transcription.cancel(); voice.stop(); store.stop() }
-        .onChange(of: store.snapshot.halt) { _, halt in
-            guard halt != nil else { return }
-            composing = false
-            reading = nil
-            readerFrame = nil
-        }
-        .onChange(of: phase) { _, next in
-            if next == .active {
-                store.start()
-            } else if next == .background {
-                draft.flush()
-                voice.stop()
-                voiceOpen = false
-                store.stop()
-                if transcription.recording { transcription.cancel() }
+        .toolbarVisibility(.hidden, for: .navigationBar)
+        .navigationDestination(item: $openedNote) { opening in
+            if let note = noteStore.notes.first(where: { $0.id == opening.id }) {
+                let detail = NoteDetailView(
+                    note: Binding(get: { noteStore.notes.first { $0.id == opening.id } ?? note }, set: noteStore.update),
+                    files: noteFiles, botId: bot.id, api: api, store: store,
+                    noteStore: noteStore
+                )
+                .id(opening.id)
+                if opening.fromCard {
+                    detail.navigationTransition(.zoom(sourceID: opening.id, in: noteZoom))
+                } else {
+                    detail
+                }
             }
         }
+        .artifactViewer(botId: bot.id, api: api, panel: store.snapshot.panel)
+        .sheet(isPresented: $inspector) { InspectorView(store: store, botId: bot.id, api: api) }
     }
 
     @ViewBuilder
     private func content(_ item: Page) -> some View {
-        if store.snapshot.halt == .notFound {
+        if item != .gallery && store.snapshot.halt == .notFound {
             ContentUnavailableView("lulu 不存在", systemImage: "questionmark.bubble")
         } else {
             pageContent(item)
@@ -153,7 +180,7 @@ struct HomeView: View {
     private func pageContent(_ item: Page) -> some View {
         switch item {
         case .panel:
-            if !store.snapshot.hasLayout {
+            if !noteStore.mockData && !store.snapshot.hasLayout {
                 connectionUnavailable
             } else {
                 PanelView(widgets: store.snapshot.panel.list, spaceUpdates: store.snapshot.panel.spaceUpdates, botName: bot.name, botId: bot.id, api: api, onPrompt: send, onDraft: compose, onDrop: store.drop, onCheck: store.check, onCompose: fadeToChat, onVisibleCovers: onVisibleCovers)
@@ -162,20 +189,29 @@ struct HomeView: View {
         case .chat:
             ChatView(bot: bot, store: store, transcription: transcription, api: api, containerBottomInset: bottomInset, draft: Binding(get: { draft.text }, set: { draft.text = $0 }), composing: $composing, onKept: land,
                      reading: $reading, onReaderFrame: { readerFrame = $0 })
-        case .assets:
-            if !store.snapshot.hasLayout {
-                connectionUnavailable
-            } else {
-                AssetsView(items: store.snapshot.assets, botId: bot.id, api: api, onDrop: store.drop, onOrder: store.reorderAssets)
-            }
+        case .gallery:
+            NoteGalleryView(noteStore: noteStore, files: noteFiles, noteZoom: noteZoom, botId: bot.id, api: api,
+                            onOpenNote: { openedNote = NoteOpening(id: $0, fromCard: true) }, newNote: newNote, onDropFile: store.drop)
         }
+    }
+
+    private var noteFiles: [NoteFile] {
+        if noteStore.mockData { return NoteFile.fixtures(noteStore) }
+        return store.snapshot.assets
+            .filter { ArtifactAddress($0.ref)?.name.hasPrefix("notes/") != true }
+            .map(NoteFile.init(asset:))
+    }
+
+    private func newNote() {
+        guard let id = noteStore.create() else { return }
+        openedNote = NoteOpening(id: id, fromCard: false)
     }
 
     private var connectionUnavailable: some View {
         ContentUnavailableView {
             Label("暂时无法连接 lulu", systemImage: "wifi.exclamationmark")
         } description: {
-            Text("连接恢复后会自动加载你的视图和资产。")
+            Text("连接恢复后会自动加载你的视图。")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -194,6 +230,7 @@ struct HomeView: View {
             PageSwitcher(page: page, landed: landed, keepFeedback: keepFeedback, onTarget: { targets[$0] = $1 }, select: selectPage)
             Spacer()
             Button {
+                guard !noteStore.mockData else { return }
                 composing = false
                 transcription.cancel()
                 voiceOpen = true
@@ -288,6 +325,7 @@ struct HomeView: View {
 
     private func selectPage(_ next: Page) {
         guard page != next else { return }
+        if next != .chat { composing = false }
         withAnimation(reduceMotion ? nil : .snappy) { page = next }
     }
 
@@ -304,6 +342,28 @@ struct HomeView: View {
         selectPage(.chat)
         if draft.text.isEmpty { draft.text = text }
         composing = true
+    }
+}
+
+private struct NoteOpening: Hashable {
+    let id: UUID
+    let fromCard: Bool
+}
+
+struct HomePageHeading: View {
+    let title: LocalizedStringKey
+    let subtitle: LocalizedStringKey
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+            Text(subtitle)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

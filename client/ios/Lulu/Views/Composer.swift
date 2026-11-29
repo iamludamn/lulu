@@ -41,7 +41,7 @@ struct Composer: View {
     }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        let controls = HStack(alignment: .bottom, spacing: 8) {
             HStack(alignment: .bottom, spacing: 6) {
                 TextField("", text: $draft, axis: .vertical)
                     .font(.body)
@@ -102,6 +102,7 @@ struct Composer: View {
             microphone
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(inputSpace)) } action: { microphoneFrame = $0 }
         }
+        GlassEffectContainer(spacing: 6) { controls }
         .coordinateSpace(name: inputSpace)
         .padding(.horizontal, 16)
         .padding(.bottom, 4)
@@ -160,7 +161,6 @@ struct Composer: View {
         }
         .foregroundStyle(listening || tapRecording ? .primary : .secondary)
         .frame(width: 48, height: 48)
-        .glassEffect(.regular, in: .circle)
         .accessibilityHidden(true)
         .overlay {
             VoiceInteraction(
@@ -173,6 +173,7 @@ struct Composer: View {
                 onCancel: cancelListening
             )
         }
+        .glassEffect(.regular.interactive(), in: .circle)
     }
 
     private func toggleTranscription() {
@@ -243,6 +244,33 @@ struct Composer: View {
         if circle.contains(point) { return .send }
         let input = RoundedRectangle(cornerRadius: 24).path(in: inputFrame)
         return input.contains(point) ? .text : .cancel
+    }
+}
+
+struct ComposerKeyboardAvoidance: ViewModifier {
+    let focused: Bool
+    @State private var keyboardTop: CGFloat?
+    @State private var containerBottom: CGFloat?
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.bottom, overlap)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: {
+                containerBottom = $0
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
+                guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+                      let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                        .first(where: { $0.activationState == .foregroundActive })?.keyWindow else { return }
+                let keyboardFrame = window.convert(frame, from: window.screen.coordinateSpace)
+                let coversBottom = keyboardFrame.maxY >= window.bounds.maxY - 1 && keyboardFrame.minY < window.bounds.maxY
+                keyboardTop = coversBottom ? keyboardFrame.minY : nil
+            }
+    }
+
+    private var overlap: CGFloat {
+        guard focused, let keyboardTop, let containerBottom else { return 0 }
+        return max(0, containerBottom - keyboardTop)
     }
 }
 

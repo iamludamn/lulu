@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createSession, MemoryStorage } from "@earendil-works/pi-durable";
@@ -13,6 +11,7 @@ import { BotDataPersistence, startupData } from "../dist/conversation/bot-data.j
 import { handleApi } from "../dist/server/api.js";
 import { D1ArtifactMetadata } from "../../apps/cf/src/artifact-metadata.ts";
 import { D1BotMetadata } from "../../apps/cf/src/bot-metadata.ts";
+import { d1Database } from "./fixtures/d1.mjs";
 import { SpaceRefreshDoc, SpaceRefreshIndex } from "../dist/space/doc.js";
 import { refreshDueSpaces, spaceCronDue } from "../dist/space/refresh.js";
 
@@ -245,43 +244,6 @@ test("configured Spaces participate in direct Cron registration and release rule
   await registry.reconcile(session);
   assert.deepEqual(writes, [[utcDailyCron(tick)], []]);
 });
-
-function d1Database(t, migration) {
-  const sqlite = new DatabaseSync(":memory:");
-  t.after(() => sqlite.close());
-  sqlite.exec(readFileSync(new URL("../../apps/cf/migrations/" + migration, import.meta.url), "utf8"));
-  return {
-    prepare(query) {
-      const statement = sqlite.prepare(query);
-      return {
-        bind(...values) {
-          const bindings = query.includes("?1")
-            ? [Object.fromEntries(values.map((value, index) => [String(index + 1), value]))]
-            : values;
-          const read = () => ({ results: statement.all(...bindings).map((row) => ({ ...row })) });
-          return {
-            all: read, run: read,
-            first(column) {
-              const row = read().results[0];
-              return (column === undefined ? row : row?.[column]) ?? null;
-            },
-          };
-        },
-      };
-    },
-    async batch(statements) {
-      sqlite.exec("BEGIN");
-      try {
-        const result = statements.map((statement) => statement.all());
-        sqlite.exec("COMMIT");
-        return result;
-      } catch (error) {
-        sqlite.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-}
 
 test("D1 imports Bot documents once, indexes due work, and preserves untouched data on update", async (t) => {
   const db = d1Database(t, "0002_bot_metadata.sql");
