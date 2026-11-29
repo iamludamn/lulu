@@ -4,9 +4,11 @@ import LuluKit
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
     @State private var covers = StartupCovers()
 
     private var loadingLayout: Bool {
+        if model.mockData { return false }
         if let connection = model.connection {
             let snapshot = connection.store.snapshot
             return !snapshot.hasLayout && snapshot.link == .connecting && snapshot.halt == nil
@@ -26,14 +28,11 @@ struct RootView: View {
         let loading = loadingLayout || waiting
         ZStack {
             if let connection = model.connection {
-                NavigationStack {
-                    HomeView(bot: connection.bot, api: connection.api, store: connection.store, onVisibleCovers: { visible in
-                        covers.update(revision: revision) { $0.visible = visible }
-                    }, onCoverSettled: { cover in
-                        covers.update(revision: revision) { $0.settled.insert(cover) }
-                    })
-                        .toolbarVisibility(.hidden, for: .navigationBar)
-                }
+                HomeView(bot: connection.bot, api: connection.api, store: connection.store, token: model.chatToken(for: connection.api.base), mockData: model.mockData, onVisibleCovers: { visible in
+                    covers.update(revision: revision) { $0.visible = visible }
+                }, onCoverSettled: { cover in
+                    covers.update(revision: revision) { $0.settled.insert(cover) }
+                })
                 .id(revision)
                 .allowsHitTesting(!loading)
                 .accessibilityHidden(loading)
@@ -56,7 +55,18 @@ struct RootView: View {
             guard revision == model.connectionRevision else { return }
             covers.finish(revision: revision)
         }
-        .task(id: model.connectionRevision) { await model.resolve() }
+        .task(id: model.connectionRevision) {
+            await model.resolve()
+            guard !Task.isCancelled, !model.mockData, let connection = model.connection else { return }
+            if phase != .background { connection.store.start() }
+            await SpacePush.shared.connect(api: connection.api, botId: connection.bot.id)
+        }
+        .onChange(of: phase) { _, next in
+            guard !model.mockData, let store = model.connection?.store else { return }
+            if next == .active { store.start() }
+            else if next == .background { store.stop() }
+        }
+        .onDisappear { model.connection?.store.stop() }
     }
 }
 

@@ -1,3 +1,5 @@
+import { noteApi } from "../notes/api.js";
+import { NOTE_ID, type NotesStore } from "../notes/store.js";
 import type { DurableHost } from "../host/types.js";
 import { SPACE_ID } from "../protocol/panel.js";
 import { mcpCatalog } from "./mcp-catalog.js";
@@ -6,7 +8,7 @@ import { spaceError, spaceRefreshResponse } from "../space/refresh.js";
 
 export const BOT_ID = "main";
 
-export type ApiHost = Pick<DurableHost, "env" | "objects" | "telemetry" | "kv" | "data"> & { waitUntil(task: Promise<unknown>): void };
+export type ApiHost = Pick<DurableHost, "env" | "objects" | "telemetry" | "kv" | "data"> & { notes?: NotesStore; waitUntil(task: Promise<unknown>): void };
 
 const PREFIX = `/api/bots/${BOT_ID}`;
 
@@ -90,7 +92,9 @@ async function mcpRegistry(request: Request, host: ApiHost, rest: string): Promi
 async function tokensMatch(given: string, expected: string): Promise<boolean> {
   const digest = async (text: string): Promise<Uint8Array> => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
   const [a, b] = await Promise.all([digest(given), digest(expected)]);
-  return a.every((byte, index) => byte === b[index]);
+  let difference = 0;
+  for (let index = 0; index < a.length; index++) difference |= a[index] ^ b[index];
+  return difference === 0;
 }
 
 const reads: Record<string, (request: Request, host: ApiHost) => Promise<Response>> = {
@@ -103,8 +107,14 @@ const reads: Record<string, (request: Request, host: ApiHost) => Promise<Respons
 
 export function handleApi(request: Request, host: ApiHost): Promise<Response> {
   const { pathname } = new URL(request.url);
+  const path = pathname.replace(/\/+$/, "");
+  let name = `${request.method} api`;
+  if (path === `${PREFIX}/notes` && request.method === "GET") name = "note.api.list";
+  if (path === `${PREFIX}/notes` && request.method === "PUT") name = "note.api.write";
+  if (path === `${PREFIX}/notes/pin` && request.method === "PUT") name = "note.api.pin";
+  if (path === `${PREFIX}/notes/attachment` && request.method === "PUT") name = "note.attachment.upload";
   return host.telemetry.startSpan(
-    { name: `${request.method} api`, attributes: { "http.request.method": request.method, "url.path": pathname } },
+    { name, attributes: { "http.request.method": request.method, "url.path": pathname } },
     async (span) => {
       const response = await route(request, host, pathname);
       span.setAttributes({ "http.response.status_code": response.status });
@@ -137,6 +147,21 @@ async function route(request: Request, host: ApiHost, pathname: string): Promise
   }
   if (!pathname.startsWith(`${PREFIX}/`)) return notFound();
   const rest = pathname.slice(PREFIX.length).replace(/\/+$/, "");
+  if (rest === "/notes" || rest === "/notes/pin" || rest === "/notes/attachment") {
+    const token = host.env.LULU_CHAT_TOKEN;
+    if (!token || !await tokensMatch(bearer(request), token)) return unauthorized();
+    if (rest !== "/notes/attachment") return noteApi(request, rest, host.notes);
+    if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405, { Allow: "PUT" });
+    const query = new URL(request.url).searchParams;
+    const id = (query.get("id") ?? "").toLowerCase();
+    const filename = query.get("name") ?? "";
+    if (!NOTE_ID.test(id) || !filename || filename.length > 200 || filename === "." || filename === ".." ||
+        /[\\/@\u0000-\u001f\u007f]/.test(filename)) return json({ error: "Invalid attachment name" }, 400);
+    const destination = new URLSearchParams({ name: `notes/${id}/${filename}`, requestId: "note-attachment:" + id });
+    return host.objects.ARTIFACTS.getByName(BOT_ID).fetch("https://artifact/note-attachment?" + destination, {
+      method: "PUT", body: request.body,
+    });
+  }
   if (rest === "/ws") return botSocket(request, host);
   if (rest === "/observability/api/v1/query") {
     if (request.method !== "GET") return json({ error: "Method not allowed" }, 405, { Allow: "GET" });

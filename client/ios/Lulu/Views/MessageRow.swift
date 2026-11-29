@@ -200,7 +200,7 @@ struct MessageRow: View, Equatable {
         case .asset(let ref, let title, let summary):
             let address = ArtifactAddress(ref)
             let source = "chat-\(row.id)"
-            kept(destination: .assets, label: "收进资产", symbol: "tray.and.arrow.down") {
+            kept(destination: .gallery, label: "收藏到笔记", symbol: "tray.and.arrow.down") {
                 Button { address.map { onOpen($0, source) } } label: { assetFace(address, title: title, summary: summary) }
                     .buttonStyle(.plain)
                     .artifactDownloadFeedback(source)

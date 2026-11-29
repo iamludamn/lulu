@@ -1,3 +1,4 @@
+export type { NoteContent, NoteCursor, NoteMutation, NoteRevision, NotesStore, NoteWriteResult } from "../notes/store.js";
 import type { CodemodeToolOptions } from "@earendil-works/pi-durable/codemode";
 import type { TelemetryContext } from "@earendil-works/pi-telemetry";
 import type { CronRegistration } from "../cron/registration.js";

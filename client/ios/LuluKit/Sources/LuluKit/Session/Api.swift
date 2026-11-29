@@ -11,6 +11,47 @@ public enum ApiError: LocalizedError {
     }
 }
 
+public struct NoteConflictError: LocalizedError {
+    public let latest: NoteRevision?
+    public var errorDescription: String? { "云端笔记已有更新" }
+}
+
+public enum NoteRequestError: LocalizedError, Equatable {
+    case validation(String)
+    case unauthorized
+    case rejected(Int)
+    case unavailable
+
+    public var errorDescription: String? {
+        switch self {
+        case .validation(let message): message
+        case .unauthorized: "笔记同步已暂停，请检查连接凭据"
+        case .rejected(let status): "笔记请求被拒绝（\(status)）"
+        case .unavailable: "笔记服务暂时不可用"
+        }
+    }
+
+    static func response(status: Int, data: Data) -> Error {
+        struct Failure: Decodable {
+            let error: String
+        }
+        struct Conflict: Decodable {
+            let latest: NoteRevision?
+        }
+        switch status {
+        case 400:
+            let code = (try? JSONDecoder().decode(Failure.self, from: data))?.error
+            return Self.validation(code == "request_id_conflict" ? "笔记请求重复，请修改后重试" : "笔记格式或大小有误，请修改后重试")
+        case 413: return Self.validation("笔记或附件超出大小限制，请缩减后重试")
+        case 401: return Self.unauthorized
+        case 409 where (try? JSONDecoder().decode(Failure.self, from: data))?.error == "revision_conflict":
+            return NoteConflictError(latest: (try? JSONDecoder().decode(Conflict.self, from: data))?.latest)
+        case 0, 408, 429, 500...599: return Self.unavailable
+        default: return Self.rejected(status)
+        }
+    }
+}
+
 public struct BotSummary: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
@@ -48,8 +89,10 @@ public struct Api: Sendable {
         query: [URLQueryItem] = [],
         body: Encodable? = nil,
         data raw: Data? = nil,
+        contentType: String = "application/json",
         token: String = "",
-        failure: String
+        failure: String,
+        noteRequest: Bool = false
     ) async throws -> Data {
         var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         components.path = path
@@ -63,12 +106,15 @@ public struct Api: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(AnyEncodable(body))
         } else if let raw {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
             request.httpBody = raw
         }
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else { throw ApiError.message("\(failure)（\(status)）") }
+        guard (200..<300).contains(status) else {
+            if noteRequest { throw NoteRequestError.response(status: status, data: data) }
+            throw ApiError.message("\(failure)（\(status)）")
+        }
         return data
     }
 
@@ -87,6 +133,40 @@ public struct Api: Sendable {
 
     func startup(_ id: String, token: String) async throws -> Startup {
         try decode(Startup.self, try await call("/api/bots/\(id)/startup", token: token, failure: "加载视图失败"))
+    }
+
+    public func notes(_ bot: String, token: String) async throws -> NoteGallery {
+        var cursor: NoteGallery.Cursor?
+        var notes: [NoteRevision] = []
+        var pinned: [String]?
+        for _ in 0..<20 {
+            let query = cursor.map { [
+                URLQueryItem(name: "updatedAt", value: String($0.updatedAt)),
+                URLQueryItem(name: "id", value: $0.id.uuidString.lowercased())
+            ] } ?? []
+            let page = try decode(NoteGallery.self, try await call("/api/bots/\(bot)/notes", query: query, token: token, failure: "加载笔记失败", noteRequest: true))
+            notes.append(contentsOf: page.notes)
+            pinned = pinned ?? page.pinned
+            cursor = page.next
+            if cursor == nil { break }
+        }
+        return NoteGallery(next: cursor, notes: notes, pinned: pinned ?? [])
+    }
+
+    public func saveNote(_ bot: String, mutation: NoteMutation, token: String) async throws -> NoteRevision {
+        try decode(NoteRevision.self, try await call("/api/bots/\(bot)/notes", method: "PUT", body: mutation, token: token, failure: "同步笔记失败", noteRequest: true))
+    }
+
+    public func uploadNoteAttachment(_ bot: String, uploadId: UUID, filename: String, data: Data, token: String) async throws -> String {
+        struct Attachment: Decodable { let ref: String }
+        let query = [URLQueryItem(name: "name", value: filename), URLQueryItem(name: "id", value: uploadId.uuidString.lowercased())]
+        return try decode(Attachment.self, try await call("/api/bots/\(bot)/notes/attachment", method: "PUT",
+            query: query, data: data, contentType: "application/octet-stream", token: token, failure: "上传附件失败", noteRequest: true)).ref
+    }
+
+    public func pinNoteCard(_ bot: String, key: String, pinned: Bool, token: String) async throws {
+        struct Pin: Encodable { let key: String; let pinned: Bool }
+        _ = try await call("/api/bots/\(bot)/notes/pin", method: "PUT", body: Pin(key: key, pinned: pinned), token: token, failure: "同步置顶失败", noteRequest: true)
     }
 
     public func memoryFile(_ id: String, path: String) async throws -> String {
