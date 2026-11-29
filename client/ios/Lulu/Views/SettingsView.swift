@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.padLayout) private var pad
     @State private var text = ""
     @State private var token = ""
     @State private var saveFailed = false
@@ -12,6 +13,7 @@ struct SettingsView: View {
         Form {
             Section {
                 TextField("https://example.com", text: $text)
+                    .accessibilityLabel("服务器地址")
                     .textContentType(.URL)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
@@ -23,7 +25,7 @@ struct SettingsView: View {
                     .autocorrectionDisabled()
                     .onSubmit(save)
             } header: {
-                Text("服务器")
+                if pad == nil { Text("服务器") }
             } footer: {
                 Text("lulu 服务的地址，对话通过它的 WebSocket 连接。")
             }

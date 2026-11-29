@@ -155,6 +155,7 @@ struct HomeView: View {
     private func padPage(_ item: Page) -> some View {
         content(item)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
             .background { Wallpaper() }
             .navigationTitle(item == .chat ? bot.name : item.title)
             .navigationBarTitleDisplayMode(.inline)

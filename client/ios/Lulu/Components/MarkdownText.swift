@@ -155,6 +155,7 @@ struct MarkdownText: View, Equatable {
     var airy = false
     var section: MarkdownBlock.Content? = nil
     var tracksScrollPosition = false
+    var compactTables = false
 
     var body: some View {
         if selectable {
@@ -236,8 +237,9 @@ struct MarkdownText: View, Equatable {
                 }
                 .font(.subheadline)
                 .padding(10)
+                .background(Color.primary.opacity(compactTables ? 0.06 : 0), in: .rect(cornerRadius: 10))
             }
-            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 10))
+            .background(Color.primary.opacity(compactTables ? 0 : 0.06), in: .rect(cornerRadius: 10))
         }
     }
 }

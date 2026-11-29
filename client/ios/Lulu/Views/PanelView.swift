@@ -18,13 +18,15 @@ struct PanelView: View {
     @Environment(\.padLayout) private var pad
 
     private static let ideas = ["今天 18:30 提醒我取快递", "做一份出发前的待办清单"]
+    private static let padGutter: CGFloat = 18
 
     var body: some View {
-        ScrollView {
+        let panels = ScrollView {
             VStack(alignment: .leading, spacing: 19) {
                 HomePageHeading(title: widgets.isEmpty ? "视图" : "四时风物", subtitle: "关注事项")
-                    .frame(maxWidth: pad?.panelWidth ?? 740)
-                    .padding(.horizontal, 18)
+                    .frame(maxWidth: pad == nil ? 740 : .infinity)
+                    .padding(.horizontal, Self.padGutter)
+                    .frame(maxWidth: pad?.panelWidth ?? .infinity)
                     .frame(maxWidth: .infinity)
                 if widgets.isEmpty {
                     empty
@@ -55,12 +57,19 @@ struct PanelView: View {
             onVisibleCovers(Set(ids))
         }
         .contentMargins(.top, topInset, for: .scrollContent)
-        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        if pad != nil {
+            VStack(spacing: 0) {
+                panels.clipped()
+                composer
+            }
+        } else {
+            panels.safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        }
     }
 
     private func padGrid(_ layout: PadLayout) -> some View {
         let spacing: CGFloat = 16
-        let gutter: CGFloat = 18
+        let gutter = Self.padGutter
         let columns = layout.panelColumns
         let width = max(0, (layout.panelWidth - 2 * gutter - CGFloat(columns - 1) * spacing) / CGFloat(columns))
         let span: (PanelWidget) -> Int = { layout.panelSpan(small: $0.size == .s, space: $0.isSpace) }

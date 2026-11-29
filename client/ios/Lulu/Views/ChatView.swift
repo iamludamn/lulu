@@ -45,7 +45,7 @@ struct ChatView: View {
         let start = startIndex(in: rows)
         let firstMessage = firstHistoryRowID(in: rows, startingAt: start)
         let measuredRow = revealAnchor?.id ?? firstMessage
-        ScrollViewReader { proxy in
+        let transcript = ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 4) {
                     if start > 0 || snapshot.view?.before != nil {
@@ -101,6 +101,7 @@ struct ChatView: View {
                 }
             }
             .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(pad == nil ? nil : .top, for: .alignment)
             .defaultScrollAnchor(revealAnchor == nil && bottomState.pinned ? .bottom : nil, for: .sizeChanges)
             .scrollClipDisabled(pad == nil)
             .scrollDismissesKeyboard(.interactively)
@@ -161,8 +162,17 @@ struct ChatView: View {
             }
         }
         .animation(reduceMotion ? nil : .snappy, value: reconnecting)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if snapshot.halt == nil { inputBar }
+        Group {
+            if pad != nil {
+                VStack(spacing: 0) {
+                    transcript.clipped()
+                    if snapshot.halt == nil { inputBar }
+                }
+            } else {
+                transcript.safeAreaInset(edge: .bottom, spacing: 0) {
+                    if snapshot.halt == nil { inputBar }
+                }
+            }
         }
         .overlay {
             if pad == nil, snapshot.halt == nil, let composerBottom {
@@ -221,10 +231,6 @@ struct ChatView: View {
         if let pad {
             inputControls
                 .frame(maxWidth: pad.chatWidth)
-                .background {
-                    ChatEdgeBackdrop(edge: .bottom, fade: 56)
-                        .ignoresSafeArea(.container, edges: .bottom)
-                }
                 .modifier(PadComposerKeyboardAvoidance(focused: composing.wrappedValue))
                 .frame(maxWidth: .infinity)
         } else {

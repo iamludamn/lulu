@@ -482,7 +482,7 @@ struct NoteDetailView: View {
     var body: some View {
         let editorBlocks = note.blocks.last?.isText == true
             ? note.blocks : note.blocks + [Note.Block(id: continuationID, content: .text(""))]
-        ScrollViewReader { proxy in
+        let editor = ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     syncStatus
@@ -518,12 +518,20 @@ struct NoteDetailView: View {
                 if let block, editing == nil { proxy.scrollTo(block, anchor: .bottom) }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            NoteComposer(transcription: transcription, voiceAvailable: store.snapshot.link == .online,
-                         dictating: dictating, uploading: uploading, onAttach: { chooseFile(currentInsertionPoint) },
-                         onMicrophone: toggleVoice, onCancelVoice: cancelVoice)
-                .frame(maxWidth: pad?.noteWidth ?? 660)
-                .frame(maxWidth: .infinity)
+        let controls = NoteComposer(transcription: transcription, voiceAvailable: store.snapshot.link == .online,
+                                    dictating: dictating, uploading: uploading, onAttach: { chooseFile(currentInsertionPoint) },
+                                    onMicrophone: toggleVoice, onCancelVoice: cancelVoice)
+            .frame(maxWidth: pad?.noteWidth ?? 660)
+            .frame(maxWidth: .infinity)
+        Group {
+            if pad != nil {
+                VStack(spacing: 0) {
+                    editor.clipped()
+                    controls
+                }
+            } else {
+                editor.safeAreaInset(edge: .bottom, spacing: 0) { controls }
+            }
         }
         .background(Color.paper.ignoresSafeArea())
         .toolbarVisibility(.visible, for: .navigationBar)
@@ -1126,13 +1134,15 @@ private struct NoteFilePreview: View {
     let api: Api
     let compact: Bool
     @Environment(\.artifactDownloads) private var downloads
+    @Environment(\.padLayout) private var pad
     @State private var thumbnail: UIImage?
 
     var body: some View {
         Group {
             if let address = file.address {
                 if address.isMarkdown || address.isHTML {
-                    AssetPage(address: address, botId: botId, api: api, scale: compact ? 0.36 : 0.8)
+                    AssetPage(address: address, botId: botId, api: api, scale: compact ? 0.36 : 0.8,
+                              fallbackLabel: pad != nil && address.isHTML ? "HTML" : nil)
                 } else if file.isImage {
                     Color.clear
                         .overlay {

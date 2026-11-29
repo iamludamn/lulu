@@ -148,7 +148,7 @@ struct PadLongReader: View {
 
         var body: some View {
             ScrollView {
-                MarkdownText(text: text, selectable: true, document: true, tracksScrollPosition: true)
+                MarkdownText(text: text, selectable: true, document: true, tracksScrollPosition: true, compactTables: true)
                     .lineSpacing(5)
                     .frame(maxWidth: pad?.readerWidth ?? 700, alignment: .leading)
                     .padding(.horizontal, 24)
