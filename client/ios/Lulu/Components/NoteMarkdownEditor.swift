@@ -58,6 +58,7 @@ struct NoteMarkdownEditor: UIViewRepresentable {
             if view.selectedRange != selection && NSMaxRange(selection) <= text.utf16.count {
                 view.selectedRange = selection
             }
+            view.styleMarkdown(text)
         }
     }
 
@@ -74,8 +75,67 @@ struct NoteMarkdownEditor: UIViewRepresentable {
 
     final class Editor: UITextView {
         var onPaste: ((UIPasteboard, NSRange) -> Bool)?
-        var showingDictation = false
+        var showingDictation = false {
+            didSet { if showingDictation { styledSource = nil } }
+        }
+        private var styledSource: String?
+        private var styledSize: UIContentSizeCategory?
         private var requestedFocus = false
+
+        func styleMarkdown(_ source: String) {
+            let size = traitCollection.preferredContentSizeCategory
+            guard styledSource != source || styledSize != size else { return }
+            styledSource = source
+            styledSize = size
+            let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+            let base: [NSAttributedString.Key: Any] = [.font: body, .foregroundColor: UIColor.label]
+            textStorage.beginEditing()
+            textStorage.setAttributes(base, range: NSRange(location: 0, length: textStorage.length))
+            for block in MarkdownBlock.parse(source) {
+                var font = body
+                switch block.content {
+                case .heading(let level, _):
+                    font = .preferredFont(forTextStyle: level <= 2 ? .title3 : .headline, compatibleWith: traitCollection)
+                    font = styledFont(font, adding: .traitBold)
+                case .code:
+                    font = .monospacedSystemFont(ofSize: body.pointSize, weight: .regular)
+                    textStorage.addAttribute(.backgroundColor, value: UIColor.secondarySystemFill, range: block.range)
+                case .quote, .rule:
+                    textStorage.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: block.range)
+                case .item(_, _, let text), .task(_, _, let text, _):
+                    let marker = NSRange(location: block.range.location, length: block.range.length - text.utf16.count)
+                    textStorage.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: marker)
+                default:
+                    break
+                }
+                textStorage.addAttribute(.font, value: font, range: block.range)
+                for style in block.inlineStyles(in: source) {
+                    var inlineFont = font
+                    if style.intent.contains(.code) {
+                        inlineFont = .monospacedSystemFont(ofSize: font.pointSize, weight: .regular)
+                        textStorage.addAttribute(.backgroundColor, value: UIColor.secondarySystemFill, range: style.range)
+                    }
+                    var traits: UIFontDescriptor.SymbolicTraits = []
+                    if style.intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }
+                    if style.intent.contains(.emphasized) { traits.insert(.traitItalic) }
+                    textStorage.addAttribute(.font, value: styledFont(inlineFont, adding: traits), range: style.range)
+                    if style.intent.contains(.strikethrough) {
+                        textStorage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: style.range)
+                    }
+                    if style.isLink {
+                        textStorage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: style.range)
+                    }
+                }
+            }
+            textStorage.endEditing()
+            typingAttributes = base
+        }
+
+        private func styledFont(_ font: UIFont, adding traits: UIFontDescriptor.SymbolicTraits) -> UIFont {
+            let descriptor = font.fontDescriptor
+            guard !traits.isEmpty, let result = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(traits)) else { return font }
+            return UIFont(descriptor: result, size: font.pointSize)
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()

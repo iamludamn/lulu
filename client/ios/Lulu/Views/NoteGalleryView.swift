@@ -56,6 +56,7 @@ struct NoteFile: Identifiable {
 }
 
 struct NoteGalleryView: View {
+    @AppStorage(AppPreferences.wallpaper) private var theme = WallpaperTheme.sky
     let noteStore: NoteStore
     let files: [NoteFile]
     let noteZoom: Namespace.ID
@@ -64,6 +65,7 @@ struct NoteGalleryView: View {
     let onOpenNote: (UUID) -> Void
     let newNote: () -> Void
     let onDropFile: (String) -> Void
+    @State private var deletion: Note?
     @State private var query = ""
     @State private var previewFile: NoteFile?
     @Environment(\.topInset) private var topInset
@@ -175,6 +177,7 @@ struct NoteGalleryView: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 7)
         }
+        .modifier(NoteDeletionAlert(note: $deletion, store: noteStore))
         .refreshable { await noteStore.retrySync() }
         .sheet(item: $previewFile) { NoteMockFileSheet(file: $0, botId: botId, api: api) }
         .tint(.primary)
@@ -195,7 +198,7 @@ struct NoteGalleryView: View {
         }
         .frame(height: 102)
         .frame(maxWidth: .infinity)
-        .background(Color.paper)
+        .background(theme.notePaper)
         .clipShape(thumbnailShape)
         .overlay(thumbnailShape.strokeBorder(.primary.opacity(0.09)))
         .accessibilityHidden(true)
@@ -238,7 +241,10 @@ struct NoteGalleryView: View {
         case .note(let note):
             Button { onOpenNote(note.id) } label: { galleryCard(entry) }
                 .buttonStyle(.plain)
-                .contextMenu { pinButton(entry) }
+                .contextMenu {
+                    pinButton(entry)
+                    Button("删除笔记", systemImage: "trash", role: .destructive) { deletion = note }
+                }
         case .file(let file):
             let source = "gallery-asset-\(file.id)"
             Button {
@@ -295,6 +301,23 @@ struct NoteGalleryView: View {
     }
 }
 
+private struct NoteDeletionAlert: ViewModifier {
+    @Binding var note: Note?
+    let store: NoteStore
+
+    func body(content: Content) -> some View {
+        content.alert("删除笔记？", isPresented: Binding(
+            get: { note != nil },
+            set: { if !$0 { note = nil } }
+        ), presenting: note) { selected in
+            Button("删除", role: .destructive) { store.delete(selected.id) }
+            Button("取消", role: .cancel) {}
+        } message: { selected in
+            Text("“\(selected.displayTitle)”将从所有同步设备中删除。")
+        }
+    }
+}
+
 struct NoteThumbnail: View {
     let note: Note
 
@@ -346,6 +369,7 @@ struct NoteThumbnail: View {
 }
 
 struct NoteDetailView: View {
+    @AppStorage(AppPreferences.wallpaper) private var theme = WallpaperTheme.sky
     @Binding var note: Note
     let files: [NoteFile]
     let botId: String
@@ -364,6 +388,7 @@ struct NoteDetailView: View {
     @State private var showsFiles = false
     @State private var importsFile = false
     @State private var showsConflict = false
+    @State private var deletion: Note?
     @State private var downloads = ArtifactDownloads()
     @State private var previewDocument: ArtifactAddress?
     @State private var previewFile: DownloadedArtifact?
@@ -437,7 +462,7 @@ struct NoteDetailView: View {
                 .frame(maxWidth: 660)
                 .frame(maxWidth: .infinity)
         }
-        .background(Color.paper.ignoresSafeArea())
+        .background(theme.notePaper.ignoresSafeArea())
         .toolbarVisibility(.visible, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -449,8 +474,18 @@ struct NoteDetailView: View {
                     }
                     .accessibilityLabel("完成编辑")
                 }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("更多操作", systemImage: "ellipsis") {
+                        Button("删除笔记", systemImage: "trash", role: .destructive) {
+                            cancelVoice()
+                            deletion = note
+                        }
+                    }
+                }
             }
         }
+        .modifier(NoteDeletionAlert(note: $deletion, store: noteStore))
         .onChange(of: note.payload) { _, _ in
             if let editing, !isCurrent(editing) { self.editing = nil }
         }
@@ -563,18 +598,18 @@ struct NoteDetailView: View {
             Form {
                 if let cloud = noteStore.conflicts[note.id] {
                     Section {
-                        LabeledContent("云端版本", value: cloud.displayTitle)
+                        LabeledContent("云端版本", value: cloud.deleted == true ? "已删除" : cloud.displayTitle)
                         if !cloud.body.isEmpty {
                             Text(cloud.body).lineLimit(4).foregroundStyle(.secondary)
                         }
                     }
                     Section {
-                        Button("采用云端版", role: .destructive) { resolveConflict(keepCopy: false) }
+                        Button(cloud.deleted == true ? "接受删除" : "采用云端版", role: .destructive) { resolveConflict(keepCopy: false) }
                         Button("存为副本") { resolveConflict(keepCopy: true) }
                     } footer: {
                         Text(uploading || attachmentError != nil
                              ? "请先处理正在上传的附件。"
-                             : "存为副本会保留这台设备上的编辑，并将原笔记恢复为云端版。")
+                             : cloud.deleted == true ? "存为副本会将这台设备上的编辑保存为一条新笔记。" : "存为副本会保留这台设备上的编辑，并将原笔记恢复为云端版。")
                     }
                     .disabled(uploading || attachmentError != nil)
                     if let error = noteStore.syncError {

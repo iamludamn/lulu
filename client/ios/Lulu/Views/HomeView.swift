@@ -60,6 +60,9 @@ struct HomeView: View {
         NavigationStack {
             homePages
         }
+        .onChange(of: openedNote.map { opening in noteStore.notes.contains { $0.id == opening.id } }) { _, exists in
+            if exists == false { openedNote = nil }
+        }
         .sensoryFeedback(.selection, trigger: page)
         .task { await noteStore.syncOnConnectivityChanges() }
         .task(id: voiceOpen) {

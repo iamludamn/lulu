@@ -139,17 +139,20 @@ public struct Api: Sendable {
         var cursor: NoteGallery.Cursor?
         var notes: [NoteRevision] = []
         var pinned: [String]?
-        for _ in 0..<20 {
-            let query = cursor.map { [
+        repeat {
+            let query = [URLQueryItem(name: "includeDeleted", value: "1")] + (cursor.map { [
                 URLQueryItem(name: "updatedAt", value: String($0.updatedAt)),
                 URLQueryItem(name: "id", value: $0.id.uuidString.lowercased())
-            ] } ?? []
+            ] } ?? [])
             let page = try decode(NoteGallery.self, try await call("/api/bots/\(bot)/notes", query: query, token: token, failure: "加载笔记失败", noteRequest: true))
             notes.append(contentsOf: page.notes)
             pinned = pinned ?? page.pinned
+            if let cursor, let next = page.next,
+               next.updatedAt > cursor.updatedAt || (next.updatedAt == cursor.updatedAt && next.id.uuidString <= cursor.id.uuidString) {
+                throw ApiError.message("笔记分页顺序无效，请重新同步。")
+            }
             cursor = page.next
-            if cursor == nil { break }
-        }
+        } while cursor != nil
         return NoteGallery(next: cursor, notes: notes, pinned: pinned ?? [])
     }
 

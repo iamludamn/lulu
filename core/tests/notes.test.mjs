@@ -106,6 +106,35 @@ test("PUT /notes creates and updates, normalizes exact replays, and distinguishe
   assert.deepEqual(await json(await request(host, "/notes"), 200), { notes: [third], pinned: [] });
 });
 
+test("deletes sync as terminal revisions, disappear from older galleries, and release pins", async (t) => {
+  const host = notesHost(t);
+  const original = mutation();
+  const { id } = original;
+  const pin = () => request(host, "/notes/pin", { method: "PUT", body: JSON.stringify({ key: id, pinned: true }) });
+  await json(await put(host, original), 200);
+  await json(await pin(), 200);
+  const remove = mutation({ id, baseRevision: 1, deleted: true, content: { title: "", blocks: [] } });
+  await json(await put(host, { ...remove, content: original.content }), 400);
+  await json(await put(host, { ...remove, requestId: original.requestId }), 400);
+  await json(await put(host, { ...remove, baseRevision: 0 }), 409);
+  assert.deepEqual((await json(await request(host, "/notes"), 200)).pinned, [id]);
+  const tombstone = await json(await put(host, remove), 200);
+  assert.deepEqual(tombstone, {
+    id, revision: 2, editedAt: remove.editedAt, updatedAt: tombstone.updatedAt, title: "", blocks: [], deleted: true,
+  });
+  assert.deepEqual(await json(await put(host, remove), 200), tombstone);
+  await json(await pin(), 200);
+  assert.deepEqual(await json(await request(host, "/notes"), 200), { notes: [], pinned: [] });
+  assert.deepEqual(await json(await request(host, "/notes?includeDeleted=1"), 200), { notes: [tombstone], pinned: [] });
+  for (const baseRevision of [1, 2]) {
+    const conflict = await json(await put(host, mutation({ id, baseRevision })), 409);
+    assert.deepEqual(conflict.latest, tombstone);
+  }
+  const offline = mutation({ deleted: true, content: remove.content });
+  assert.equal((await json(await put(host, offline), 200)).revision, 1);
+  assert.equal((await json(await put(host, mutation({ id: offline.id })), 409)).latest.deleted, true);
+});
+
 test("GET /notes pages latest revisions by server time and UUID with shared, idempotent pins", async (t) => {
   const host = notesHost(t);
   let now = 1000000;
