@@ -21,7 +21,7 @@ struct NoteMarkdownEditor: UIViewRepresentable {
         view.delegate = context.coordinator
         view.backgroundColor = .clear
         view.tintColor = .label
-        view.font = .preferredFont(forTextStyle: .body)
+        view.font = view.typography.font()
         view.adjustsFontForContentSizeCategory = true
         view.isScrollEnabled = false
         view.textContainer.lineFragmentPadding = 0
@@ -43,7 +43,7 @@ struct NoteMarkdownEditor: UIViewRepresentable {
         if dictating, !dictation.isEmpty, Range(selection, in: text) != nil {
             let preview = NSMutableAttributedString(
                 string: (text as NSString).replacingCharacters(in: selection, with: dictation),
-                attributes: [.font: view.font ?? UIFont.preferredFont(forTextStyle: .body), .foregroundColor: UIColor.label]
+                attributes: [.font: view.typography.font(), .foregroundColor: UIColor.label]
             )
             preview.addAttribute(.foregroundColor, value: UIColor.secondaryLabel,
                                  range: NSRange(location: selection.location, length: dictation.utf16.count))
@@ -82,23 +82,27 @@ struct NoteMarkdownEditor: UIViewRepresentable {
         private var styledSize: UIContentSizeCategory?
         private var requestedFocus = false
 
+        var typography: NoteTypography { NoteTypography(category: traitCollection.preferredContentSizeCategory) }
+
         func styleMarkdown(_ source: String) {
             let size = traitCollection.preferredContentSizeCategory
             guard styledSource != source || styledSize != size else { return }
             styledSource = source
             styledSize = size
-            let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+            let body = typography.font()
             let base: [NSAttributedString.Key: Any] = [.font: body, .foregroundColor: UIColor.label]
             textStorage.beginEditing()
             textStorage.setAttributes(base, range: NSRange(location: 0, length: textStorage.length))
             for block in MarkdownBlock.parse(source) {
-                var font = body
+                var style = UIFont.TextStyle.body
+                var heading = false
+                var code = false
                 switch block.content {
                 case .heading(let level, _):
-                    font = .preferredFont(forTextStyle: level <= 2 ? .title3 : .headline, compatibleWith: traitCollection)
-                    font = styledFont(font, adding: .traitBold)
+                    style = level <= 2 ? .title3 : .headline
+                    heading = true
                 case .code:
-                    font = .monospacedSystemFont(ofSize: body.pointSize, weight: .regular)
+                    code = true
                     textStorage.addAttribute(.backgroundColor, value: UIColor.secondarySystemFill, range: block.range)
                 case .quote, .rule:
                     textStorage.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: block.range)
@@ -108,33 +112,26 @@ struct NoteMarkdownEditor: UIViewRepresentable {
                 default:
                     break
                 }
+                let font = typography.font(style, bold: heading, code: code)
                 textStorage.addAttribute(.font, value: font, range: block.range)
-                for style in block.inlineStyles(in: source) {
-                    var inlineFont = font
-                    if style.intent.contains(.code) {
-                        inlineFont = .monospacedSystemFont(ofSize: font.pointSize, weight: .regular)
-                        textStorage.addAttribute(.backgroundColor, value: UIColor.secondarySystemFill, range: style.range)
+                for span in block.inlineStyles(in: source) {
+                    let inlineCode = span.intent.contains(.code)
+                    let inlineFont = typography.font(style, bold: heading || span.intent.contains(.stronglyEmphasized),
+                                                     italic: span.intent.contains(.emphasized), code: inlineCode)
+                    textStorage.addAttribute(.font, value: inlineFont, range: span.range)
+                    if inlineCode {
+                        textStorage.addAttribute(.backgroundColor, value: UIColor.secondarySystemFill, range: span.range)
                     }
-                    var traits: UIFontDescriptor.SymbolicTraits = []
-                    if style.intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }
-                    if style.intent.contains(.emphasized) { traits.insert(.traitItalic) }
-                    textStorage.addAttribute(.font, value: styledFont(inlineFont, adding: traits), range: style.range)
-                    if style.intent.contains(.strikethrough) {
-                        textStorage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: style.range)
+                    if span.intent.contains(.strikethrough) {
+                        textStorage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: span.range)
                     }
-                    if style.isLink {
-                        textStorage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: style.range)
+                    if span.isLink {
+                        textStorage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: span.range)
                     }
                 }
             }
             textStorage.endEditing()
             typingAttributes = base
-        }
-
-        private func styledFont(_ font: UIFont, adding traits: UIFontDescriptor.SymbolicTraits) -> UIFont {
-            let descriptor = font.fontDescriptor
-            guard !traits.isEmpty, let result = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(traits)) else { return font }
-            return UIFont(descriptor: result, size: font.pointSize)
         }
 
         override func didMoveToWindow() {

@@ -91,7 +91,7 @@ struct NoteGalleryView: View {
         if !pinned.isEmpty { groups.insert((key: "置顶", value: pinned), at: 0) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("笔记")
+                Text("片刻思绪")
                     .font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
                 if let error = noteStore.syncError {
@@ -391,7 +391,10 @@ struct NoteDetailView: View {
     @State private var previewDocument: ArtifactAddress?
     @State private var previewFile: DownloadedArtifact?
     @State private var previewURL: URL?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
+
+    private var typography: NoteTypography { NoteTypography(category: UIContentSizeCategory(typeSize)) }
 
     private struct ParagraphEdit {
         let id = UUID()
@@ -460,7 +463,7 @@ struct NoteDetailView: View {
                 .frame(maxWidth: 660)
                 .frame(maxWidth: .infinity)
         }
-        .background { NotePaper().ignoresSafeArea() }
+        .background { Color.paper.ignoresSafeArea() }
         .toolbarVisibility(.visible, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -846,12 +849,12 @@ struct NoteDetailView: View {
                                 let target = NSRange(location: offset + marker.location, length: 1)
                                 writeSource((full as NSString).replacingCharacters(in: target, with: done ? " " : "x"), to: block.id)
                             }
-                            MarkdownText(text: "", section: .paragraph(text.isEmpty ? " " : text))
+                            MarkdownText(text: "", section: .paragraph(text.isEmpty ? " " : text), noteTypography: typography)
                                 .modifier(NoteEditTarget { beginEditing(block, in: blockText(block), range: range) })
                         }
                         .padding(.leading, CGFloat(depth) * 16)
                     } else {
-                        MarkdownText(text: "", section: section.content)
+                        MarkdownText(text: "", section: section.content, noteTypography: typography)
                             .modifier(NoteEditTarget { beginEditing(block, in: blockText(block), range: range) })
                     }
                 }
@@ -899,10 +902,12 @@ struct NoteDetailView: View {
                 let after = raw.substring(from: NSMaxRange(point.range))
                 let preview = Text(partial).foregroundColor(.secondary)
                 Text("\(before)\(preview)\(after)")
+                    .font(Font(typography.font()))
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let prompt = note.blocks.isEmpty || (note.blocks.count == 1 && note.blocks.first?.id == block.id)
                 Text(prompt ? "开始记录…" : " ")
+                    .font(Font(typography.font()))
                     .foregroundStyle(.secondary)
                     .frame(minHeight: 22)
                     .accessibilityLabel(prompt ? "笔记正文" : "笔记末尾")
