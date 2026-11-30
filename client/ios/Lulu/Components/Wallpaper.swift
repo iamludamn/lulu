@@ -18,15 +18,6 @@ enum WallpaperTheme: String, CaseIterable, Identifiable {
         }
     }
 
-    var notePaper: Color {
-        guard self == .linen else { return .paper }
-        return Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(red: 0.12, green: 0.14, blue: 0.12, alpha: 1)
-                : UIColor(red: 0.97, green: 0.97, blue: 0.94, alpha: 1)
-        })
-    }
-
     func palette(dark: Bool) -> [Color] {
         (dark ? night : day).map { Color(red: Double($0 >> 16 & 0xFF) / 255, green: Double($0 >> 8 & 0xFF) / 255, blue: Double($0 & 0xFF) / 255) }
     }
@@ -53,6 +44,22 @@ enum WallpaperTheme: String, CaseIterable, Identifiable {
         case .graphite: [0x0A0B0D, 0x0E1013, 0x0C0D10, 0x1A1D22, 0x262A31, 0x1E2127, 0x181A1E, 0x20232A, 0x1B1D22]
         case .aurora: [0x070C26, 0x0B1233, 0x0A0D2E, 0x0F3040, 0x16505A, 0x1E2A5A, 0x0F2A33, 0x173B44, 0x1A2650]
         }
+    }
+}
+
+struct NotePaper: View {
+    @AppStorage(AppPreferences.wallpaper) private var theme = WallpaperTheme.sky
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        let palette = theme.palette(dark: dark)
+        let paper = dark ? Color(white: 0.13) : .white
+        LinearGradient(colors: [
+            paper.mix(with: palette[1], by: dark ? 0.55 : 0.19),
+            paper.mix(with: palette[4], by: dark ? 0.30 : 0.09),
+            paper.mix(with: palette[7], by: dark ? 0.18 : 0.04)
+        ], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
 

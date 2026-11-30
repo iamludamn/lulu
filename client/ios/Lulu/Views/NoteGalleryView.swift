@@ -56,7 +56,6 @@ struct NoteFile: Identifiable {
 }
 
 struct NoteGalleryView: View {
-    @AppStorage(AppPreferences.wallpaper) private var theme = WallpaperTheme.sky
     let noteStore: NoteStore
     let files: [NoteFile]
     let noteZoom: Namespace.ID
@@ -198,7 +197,7 @@ struct NoteGalleryView: View {
         }
         .frame(height: 102)
         .frame(maxWidth: .infinity)
-        .background(theme.notePaper)
+        .background { NotePaper() }
         .clipShape(thumbnailShape)
         .overlay(thumbnailShape.strokeBorder(.primary.opacity(0.09)))
         .accessibilityHidden(true)
@@ -369,7 +368,6 @@ struct NoteThumbnail: View {
 }
 
 struct NoteDetailView: View {
-    @AppStorage(AppPreferences.wallpaper) private var theme = WallpaperTheme.sky
     @Binding var note: Note
     let files: [NoteFile]
     let botId: String
@@ -462,7 +460,7 @@ struct NoteDetailView: View {
                 .frame(maxWidth: 660)
                 .frame(maxWidth: .infinity)
         }
-        .background(theme.notePaper.ignoresSafeArea())
+        .background { NotePaper().ignoresSafeArea() }
         .toolbarVisibility(.visible, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
