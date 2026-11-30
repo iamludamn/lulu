@@ -1,4 +1,13 @@
 import SwiftUI
+import LuluKit
+
+func longReplyTitle(_ text: String) -> String {
+    if let first = text.split(maxSplits: 1, whereSeparator: \.isNewline).first,
+       case .heading(_, let heading)? = MarkdownBlock.parse(String(first)).first?.content {
+        return String(markdownInline(heading).characters)
+    }
+    return "全文"
+}
 
 func readingLength(_ text: String) -> Int {
     let count = text.reduce(into: 0) { count, character in
@@ -106,56 +115,37 @@ struct LongBubbleBounds: PreferenceKey {
 }
 
 struct PadLongReader: View {
+    let title: String
     let text: String
-    @Environment(\.dismiss) private var dismiss
+    let navigation: PadChatDetailNavigation
+    @Environment(\.padLayout) private var pad
     @State private var position = ScrollPosition(idType: Int.self)
     @State private var copied = false
 
     var body: some View {
-        NavigationStack {
-            PadLayoutScope {
-                ReaderBody(text: text, position: $position)
-            }
-            .background(Color.paper.ignoresSafeArea())
-            .navigationTitle("全文")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                        .keyboardShortcut(.cancelAction)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button(copied ? "已拷贝" : "拷贝", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                        UIPasteboard.general.string = text
-                        copied = true
-                    }
+        VStack(spacing: 0) {
+            navigation.header(title: title, kind: "全文") {
+                Button(copied ? "已拷贝" : "拷贝全文", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                    UIPasteboard.general.string = text
+                    copied = true
                 }
             }
+            ScrollView {
+                MarkdownText(text: text, selectable: true, document: true, tracksScrollPosition: true, compactTables: true)
+                    .lineSpacing(5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: pad?.readerWidth ?? 700)
+                    .frame(maxWidth: .infinity)
+            }
+            .scrollPosition($position, anchor: .top)
         }
-        .padSheet(.page)
         .sensoryFeedback(.success, trigger: copied) { _, new in new }
         .task(id: copied) {
             guard copied else { return }
             do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
             copied = false
-        }
-    }
-
-    private struct ReaderBody: View {
-        let text: String
-        @Binding var position: ScrollPosition
-        @Environment(\.padLayout) private var pad
-
-        var body: some View {
-            ScrollView {
-                MarkdownText(text: text, selectable: true, document: true, tracksScrollPosition: true, compactTables: true)
-                    .lineSpacing(5)
-                    .frame(maxWidth: pad?.readerWidth ?? 700, alignment: .leading)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 24)
-                    .frame(maxWidth: .infinity)
-            }
-            .scrollPosition($position, anchor: .top)
         }
     }
 }

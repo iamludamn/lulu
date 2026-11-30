@@ -30,6 +30,7 @@ struct ChatRow: Identifiable, Equatable {
 
     var isBubble: Bool { role == .user || role == .assistant }
     var widgetSource: Bool { role == .assistant && !typing && card == nil && !text.isEmpty }
+    var artifactSourceID: String { "chat-\(id)" }
 }
 
 private let stampGap: TimeInterval = 15 * 60

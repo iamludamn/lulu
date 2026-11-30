@@ -3,6 +3,8 @@ import Foundation
 struct PadLayout: Equatable {
     enum WidthTier { case compact, medium, wide }
     enum VoiceMode { case compact, portrait, landscape }
+    enum ChatDetailMode { case closed, automatic, expanded }
+    enum ChatDetailPlacement { case closed, alongside, full }
 
     let width: CGFloat
     let height: CGFloat
@@ -16,13 +18,23 @@ struct PadLayout: Equatable {
 
     var shortHeight: Bool { height < 520 }
     var formWidth: CGFloat { min(width, 520) }
-    var chatWidth: CGFloat { min(width, 720) }
+    var chatWidth: CGFloat { min(width, 632) }
     var chatBubbleMargin: CGFloat { widthTier == .compact ? 24 : 56 }
+    var canSplitChat: Bool { widthTier == .wide && width > height && !accessibilityText }
+    var chatPaneWidth: CGFloat { min(560, floor(width * 5 / 12)) }
     var panelWidth: CGFloat { min(width, 1024) }
     var galleryWidth: CGFloat { min(width, 1080) }
     var noteWidth: CGFloat { min(width, 660) }
     var readerWidth: CGFloat { min(width, 700) }
     var voiceTranscriptWidth: CGFloat { min(width, 560) }
+
+    func chatDetailPlacement(_ mode: ChatDetailMode) -> ChatDetailPlacement {
+        switch mode {
+        case .closed: .closed
+        case .automatic: canSplitChat ? .alongside : .full
+        case .expanded: .full
+        }
+    }
 
     var panelColumns: Int {
         switch widthTier {

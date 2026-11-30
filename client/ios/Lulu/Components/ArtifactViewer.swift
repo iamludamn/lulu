@@ -38,14 +38,16 @@ struct ArtifactPage: View {
     let botId: String
     let api: Api
     let updates: SpaceUpdate?
+    let chatNavigation: PadChatDetailNavigation?
     @State private var bridge: SpaceBridge?
 
-    init(item: ArtifactAddress, space: SpaceOpening?, botId: String, api: Api, updates: SpaceUpdate?) {
+    init(item: ArtifactAddress, space: SpaceOpening?, botId: String, api: Api, updates: SpaceUpdate?, chatNavigation: PadChatDetailNavigation? = nil) {
         self.item = item
         self.space = space
         self.botId = botId
         self.api = api
         self.updates = updates
+        self.chatNavigation = chatNavigation
         _bridge = State(initialValue: space.map { SpaceBridge(botId: botId, space: $0.id, refresh: $0.refresh, preview: $0.preview, api: api, updates: updates) })
     }
 
@@ -54,7 +56,8 @@ struct ArtifactPage: View {
         let cached = { await api.loadCachedArtifactText(botId, address: item) }
         let load = { try await api.artifactText(botId, name: item.name, version: item.version) }
         if item.isHTML {
-            HTMLDocument(title: title, cached: cached, load: load, bridge: bridge, updates: updates, showUpdatesInitially: space?.showUpdates == true)
+            HTMLDocument(title: title, cached: cached, load: load, bridge: bridge, updates: updates,
+                         showUpdatesInitially: space?.showUpdates == true, chatNavigation: chatNavigation)
         } else {
             MarkdownDocument(title: title, cached: cached, load: load)
         }

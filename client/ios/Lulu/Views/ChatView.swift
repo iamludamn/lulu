@@ -21,8 +21,13 @@ struct ChatView: View {
     @State private var floor: String?
     @State private var revealAnchor: RevealAnchor?
     @State private var metrics = Metrics()
+    @State private var detail: PadChatDetail?
+    @State private var detailMode = PadLayout.ChatDetailMode.closed
+    @State private var objectContext: ChatObjectContext?
     @Environment(\.topInset) private var topInset
     @Environment(\.openArtifact) private var openArtifact
+    @Environment(\.openSpace) private var openSpace
+    @Environment(\.artifactDownloads) private var downloads
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.padLayout) private var pad
 
@@ -53,12 +58,14 @@ struct ChatView: View {
                     }
                     ForEach(rows[start...]) { row in
                         MessageRow(row: row, store: store, botId: bot.id, api: api, expanded: pad == nil && row.id == reading?.id,
-                                   onRead: { reading = $0 }, onOpen: openArtifact, onKept: onKept) { hold in
+                                   detailSelected: detailMode != .closed && detail?.source == row.artifactSourceID,
+                                   onRead: read, onOpen: openArtifact,
+                                   onSpace: showSpace, onKept: onKept) { hold in
                             if hold { keeping.insert(row.id) }
                             else { keeping.remove(row.id) }
                         }
                         .equatable()
-                            .padding(.bottom, row.tail && row.id != rows.last?.id ? 12 : 0)
+                            .padding(.bottom, row.tail && row.id != rows.last?.id ? (pad == nil ? 12 : 16) : 0)
                             .background {
                                 if row.id == measuredRow {
                                     Color.clear
@@ -164,9 +171,13 @@ struct ChatView: View {
         .animation(reduceMotion ? nil : .snappy, value: reconnecting)
         Group {
             if pad != nil {
-                VStack(spacing: 0) {
-                    transcript.clipped()
-                    if snapshot.halt == nil { inputBar }
+                PadChatWorkspace(detail: detail, mode: $detailMode, botId: bot.id, api: api, panel: snapshot.panel,
+                                 dismissKeyboard: { composing.wrappedValue = false }, closeDetail: closeDetail,
+                                 askAboutDetail: askAboutDetail) {
+                    VStack(spacing: 0) {
+                        transcript.clipped()
+                        if snapshot.halt == nil { inputBar }
+                    }
                 }
             } else {
                 transcript.safeAreaInset(edge: .bottom, spacing: 0) {
@@ -202,11 +213,41 @@ struct ChatView: View {
         }
         .sensoryFeedback(.impact(weight: .light), trigger: sent)
         .sensoryFeedback(.impact(weight: .light), trigger: reading?.id) { _, new in new != nil }
+        .sensoryFeedback(.selection, trigger: detailMode == .closed ? nil : detail?.id) { _, new in new != nil }
         .sensoryFeedback(.success, trigger: busy) { old, new in old && !new }
+        .onChange(of: snapshot.halt) { _, halt in
+            if halt != nil {
+                closeDetail()
+                detail = nil
+            }
+        }
     }
 
     private var inputControls: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
+            if let context = objectContext {
+                Button {
+                    objectContext = nil
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("关于\(context.title)")
+                            .lineLimit(1)
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.bold))
+                    }
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .foregroundStyle(Color.accentColor)
+                    .background(Color.accentColor.opacity(0.1), in: .capsule)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("移除\(context.title)的上下文")
+                .accessibilityHint("移除后，发送的消息会省略这项引用")
+                .padding(.horizontal, 16)
+            }
             if busy {
                 Button {
                     store.abort()
@@ -220,6 +261,7 @@ struct ChatView: View {
                 .buttonBorderShape(.capsule)
                 .disabled(stopping)
                 .padding(.leading, 16)
+                .padding(.bottom, 4)
             }
             Composer(draft: $draft, store: store, transcription: transcription, onTranscribed: transcribed,
                      busy: busy, placeholder: placeholder, focused: composing, onSend: send)
@@ -231,8 +273,10 @@ struct ChatView: View {
         if let pad {
             inputControls
                 .frame(maxWidth: pad.chatWidth)
+                .padding(.top, objectContext == nil ? 8 : 0)
                 .modifier(PadComposerKeyboardAvoidance(focused: composing.wrappedValue))
                 .frame(maxWidth: .infinity)
+                .overlay(alignment: .top) { Divider() }
         } else {
             inputControls
                 .background {
@@ -335,9 +379,44 @@ struct ChatView: View {
     private func submit(_ text: String, clearDraft: Bool) {
         guard !text.isEmpty else { return }
         followLatest()
-        store.submit(text)
+        store.submit(objectContext?.message(text) ?? text)
         sent += 1
         if clearDraft { draft = "" }
+    }
+
+    private func read(_ row: ChatRow) {
+        if pad == nil {
+            reading = row
+        } else if let body = row.body {
+            openDetail(.reply(title: longReplyTitle(body), text: body, row: row))
+        }
+    }
+
+    private func showSpace(_ address: ArtifactAddress, _ opening: SpaceOpening, _ source: String) {
+        if pad == nil || !address.isHTML {
+            openSpace(address, opening, source)
+        } else {
+            openDetail(.space(address: address, opening: opening, source: source))
+        }
+    }
+
+    private func openDetail(_ detail: PadChatDetail) {
+        downloads?.cancel()
+        self.detail = detail
+        detailMode = .automatic
+        objectContext = detail.context
+    }
+
+    private func closeDetail() {
+        detailMode = .closed
+        objectContext = nil
+    }
+
+    private func askAboutDetail(returnToChat: Bool) {
+        guard let detail else { return }
+        detailMode = returnToChat ? .closed : .automatic
+        objectContext = detail.context
+        composing.wrappedValue = true
     }
 
     private func historyControl(_ rows: [ChatRow], start: Int, firstMessage: String?) -> some View {

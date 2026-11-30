@@ -147,9 +147,6 @@ struct HomeView: View {
         .onChange(of: phase) { _, _ in openPendingSpaceUpdate() }
         .onChange(of: voiceOpen) { _, _ in openPendingSpaceUpdate() }
         .sheet(isPresented: $inspector, onDismiss: padSheetDismissed) { InspectorView(store: store, botId: bot.id, api: api) }
-        .sheet(item: $reading, onDismiss: padSheetDismissed) { row in
-            if let text = row.body { PadLongReader(text: text) }
-        }
     }
 
     private func padPage(_ item: Page) -> some View {
@@ -173,10 +170,9 @@ struct HomeView: View {
     private func openPendingSpaceUpdate() {
         guard !voiceOpen, !dismissingPadSheet, phase == .active, let id = SpacePush.shared.pendingSpace,
               let opening = ArtifactOpening.spaceUpdate(id, in: store.snapshot.panel, showUpdates: false) else { return }
-        if inspector || reading != nil {
+        if inspector {
             dismissingPadSheet = true
             inspector = false
-            reading = nil
             return
         }
         selectPage(.panel)
