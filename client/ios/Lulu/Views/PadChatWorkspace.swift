@@ -104,7 +104,6 @@ struct PadChatWorkspace<Chat: View>: View {
                 if covered { dismissKeyboard() }
             }
         }
-        .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 
     @ViewBuilder
