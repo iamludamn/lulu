@@ -3,12 +3,13 @@ import SwiftUI
 struct CallTranscriptRow: View {
     let mine: Bool
     let text: String
+    var oppositeMargin: CGFloat = 64
 
     private let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            if mine { Spacer(minLength: 64) }
+            if mine { Spacer(minLength: oppositeMargin) }
             VStack(alignment: mine ? .trailing : .leading, spacing: 5) {
                 Text(mine ? "你" : "lu")
                     .font(.caption2.weight(.semibold))
@@ -31,7 +32,7 @@ struct CallTranscriptRow: View {
                     }
                     .overlay { shape.strokeBorder(.white.opacity(mine ? 0.25 : 0.45), lineWidth: 0.5) }
             }
-            if !mine { Spacer(minLength: 64) }
+            if !mine { Spacer(minLength: oppositeMargin) }
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)

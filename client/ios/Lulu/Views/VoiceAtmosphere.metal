@@ -15,13 +15,14 @@ using namespace metal;
 [[ stitchable ]] half4 voiceLightRings(float2 position, half4 color, float2 size, float time, float level) {
     float2 delta = position - size * float2(0.5, 0.44);
     float radius = length(delta);
+    float extent = min(size.x, size.y);
     float angle = atan2(delta.y, delta.x);
     float alpha = 0.0;
     const float radii[4] = {0.19, 0.275, 0.37, 0.455};
     for (int i = 0; i < 4; i++) {
         float phase = time * 0.65 - float(i) * 0.6;
         float ripple = sin(angle * 3.0 + time * 2.2 - float(i) * 0.7);
-        float r = size.x * (radii[i] + 0.004 * sin(phase)
+        float r = extent * (radii[i] + 0.004 * sin(phase)
             + level * (0.028 + float(i) * 0.009 + 0.009 * ripple));
         float distance = radius - r;
         float brokenLight = 0.63 + 0.22 * sin(angle * 2.0 + phase * 0.3) + 0.15 * cos(angle * 3.0 - phase * 0.2);
@@ -29,7 +30,7 @@ using namespace metal;
         float halo = exp(-distance * distance / (12.0 + level * 24.0));
         alpha += (line * 0.115 + halo * 0.018) * brokenLight * (1.0 - float(i) * 0.13) * (0.8 + level * 2.7);
     }
-    float glow = exp(-radius * radius / (size.x * size.x * 0.035));
+    float glow = exp(-radius * radius / (extent * extent * 0.035));
     alpha += glow * level * 0.20;
     return half4(half3(0.91h, 0.99h, 1.0h) * half(alpha), half(alpha));
 }

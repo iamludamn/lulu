@@ -8,6 +8,7 @@ extension EnvironmentValues {
     @Entry var openSpace: (ArtifactAddress, SpaceOpening, String) -> Void = { _, _, _ in }
     @Entry var artifactDownloads: ArtifactDownloads? = nil
     @Entry var artifactZoom: Namespace.ID? = nil
+    @Entry var requestedSpaceUpdates: Binding<String?> = .constant(nil)
 }
 
 struct SpaceOpening: Hashable {
@@ -18,10 +19,17 @@ struct SpaceOpening: Hashable {
     var refresh: SpaceRefresh = .manual
 }
 
-private struct ArtifactOpening: Hashable {
+struct ArtifactOpening: Hashable {
     let address: ArtifactAddress
     let source: String
     var space: SpaceOpening?
+
+    static func spaceUpdate(_ id: String, in panel: PanelState, showUpdates: Bool) -> Self? {
+        guard let widget = panel.widgets[id], case .space(let src, _, let refresh, _) = widget.body,
+              let address = ArtifactAddress(src) else { return nil }
+        return Self(address: address, source: "space-\(id)",
+                    space: SpaceOpening(id: id, title: widget.title, showUpdates: showUpdates, refresh: refresh))
+    }
 }
 
 struct ArtifactPage: View {
@@ -30,14 +38,16 @@ struct ArtifactPage: View {
     let botId: String
     let api: Api
     let updates: SpaceUpdate?
+    let chatNavigation: PadChatDetailNavigation?
     @State private var bridge: SpaceBridge?
 
-    init(item: ArtifactAddress, space: SpaceOpening?, botId: String, api: Api, updates: SpaceUpdate?) {
+    init(item: ArtifactAddress, space: SpaceOpening?, botId: String, api: Api, updates: SpaceUpdate?, chatNavigation: PadChatDetailNavigation? = nil) {
         self.item = item
         self.space = space
         self.botId = botId
         self.api = api
         self.updates = updates
+        self.chatNavigation = chatNavigation
         _bridge = State(initialValue: space.map { SpaceBridge(botId: botId, space: $0.id, refresh: $0.refresh, preview: $0.preview, api: api, updates: updates) })
     }
 
@@ -46,7 +56,8 @@ struct ArtifactPage: View {
         let cached = { await api.loadCachedArtifactText(botId, address: item) }
         let load = { try await api.artifactText(botId, name: item.name, version: item.version) }
         if item.isHTML {
-            HTMLDocument(title: title, cached: cached, load: load, bridge: bridge, updates: updates, showUpdatesInitially: space?.showUpdates == true)
+            HTMLDocument(title: title, cached: cached, load: load, bridge: bridge, updates: updates,
+                         showUpdatesInitially: space?.showUpdates == true, chatNavigation: chatNavigation)
         } else {
             MarkdownDocument(title: title, cached: cached, load: load)
         }
@@ -165,12 +176,16 @@ private struct ArtifactViewer: ViewModifier {
     let botId: String
     let api: Api
     let panel: PanelState
+    let route: Binding<ArtifactOpening?>?
     @Namespace private var zoom
     @State private var downloads = ArtifactDownloads()
     @State private var opening: ArtifactOpening?
     @State private var preview: URL?
     @State private var previewFile: DownloadedArtifact?
     @State private var problem: String?
+    @Environment(\.padLayout) private var pad
+
+    private var destination: Binding<ArtifactOpening?> { route ?? $opening }
 
     func body(content: Content) -> some View {
         content
@@ -178,21 +193,21 @@ private struct ArtifactViewer: ViewModifier {
             .environment(\.openSpace) {
                 downloads.cancel()
                 problem = nil
-                opening = ArtifactOpening(address: $0, source: $2, space: $1)
+                destination.wrappedValue = ArtifactOpening(address: $0, source: $2, space: $1)
             }
             .environment(\.artifactDownloads, downloads)
             .onDisappear { downloads.cancel() }
             .onChange(of: botId) { downloads.cancel() }
             .environment(\.artifactZoom, zoom)
-            .navigationDestination(item: $opening) { item in
+            .navigationDestination(item: destination) { item in
                 ArtifactPage(item: item.address, space: item.space, botId: botId, api: api, updates: item.space.flatMap { panel.spaceUpdates[$0.id] })
                     .navigationTransition(.zoom(sourceID: item.source, in: zoom))
             }
             .onReceive(NotificationCenter.default.publisher(for: .openSpaceUpdate)) { note in
-                if let id = note.object as? String { openUpdates(id) }
+                if pad == nil, let id = note.object as? String { openUpdates(id) }
             }
             .onChange(of: panel.order, initial: true) { _, _ in
-                if let id = SpacePush.shared.pendingSpace { openUpdates(id) }
+                if pad == nil, let id = SpacePush.shared.pendingSpace { openUpdates(id) }
             }
             .quickLookPreview($preview)
             .alert("无法打开", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
@@ -203,11 +218,10 @@ private struct ArtifactViewer: ViewModifier {
     }
 
     private func openUpdates(_ id: String) {
-        guard let widget = panel.widgets[id], case .space(let src, _, let refresh, _) = widget.body,
-              let address = ArtifactAddress(src) else { return }
+        guard let item = ArtifactOpening.spaceUpdate(id, in: panel, showUpdates: true) else { return }
         downloads.cancel()
         problem = nil
-        opening = ArtifactOpening(address: address, source: "space-\(id)", space: SpaceOpening(id: id, title: widget.title, showUpdates: true, refresh: refresh))
+        destination.wrappedValue = item
         SpacePush.shared.opened(id)
     }
 
@@ -215,7 +229,7 @@ private struct ArtifactViewer: ViewModifier {
         problem = nil
         if item.isMarkdown || item.isHTML {
             downloads.cancel()
-            opening = ArtifactOpening(address: item, source: source)
+            destination.wrappedValue = ArtifactOpening(address: item, source: source)
             return
         }
         downloads.open(item, source: source, botId: botId, api: api) { result in
@@ -231,8 +245,8 @@ private struct ArtifactViewer: ViewModifier {
 
 extension View {
     @MainActor
-    func artifactViewer(botId: String, api: Api, panel: PanelState) -> some View {
-        modifier(ArtifactViewer(botId: botId, api: api, panel: panel))
+    func artifactViewer(botId: String, api: Api, panel: PanelState, route: Binding<ArtifactOpening?>? = nil) -> some View {
+        modifier(ArtifactViewer(botId: botId, api: api, panel: panel, route: route))
     }
 
     func artifactDownloadFeedback(_ source: String) -> some View {

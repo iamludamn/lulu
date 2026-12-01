@@ -154,6 +154,8 @@ struct MarkdownText: View, Equatable {
     var document = false
     var airy = false
     var section: MarkdownBlock.Content? = nil
+    var tracksScrollPosition = false
+    var compactTables = false
     var noteTypography: NoteTypography? = nil
 
     var body: some View {
@@ -171,6 +173,7 @@ struct MarkdownText: View, Equatable {
                 view(block).padding(.top, index == 0 ? 0 : gap(blocks[index - 1], block))
             }
         }
+        .scrollTargetLayout(isEnabled: tracksScrollPosition)
     }
 
     private func gap(_ previous: Block, _ next: Block) -> CGFloat {
@@ -241,8 +244,9 @@ struct MarkdownText: View, Equatable {
                 }
                 .font(.subheadline)
                 .padding(10)
+                .background(Color.primary.opacity(compactTables ? 0.06 : 0), in: .rect(cornerRadius: 10))
             }
-            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 10))
+            .background(Color.primary.opacity(compactTables ? 0 : 0.06), in: .rect(cornerRadius: 10))
         }
     }
 }

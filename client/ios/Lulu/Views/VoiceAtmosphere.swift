@@ -2,6 +2,7 @@ import SwiftUI
 
 struct VoiceAtmosphere: View {
     let muted: Bool
+    var fillsCanvas = false
     let audioLevel: (Date) -> Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var started = Date()
@@ -12,10 +13,13 @@ struct VoiceAtmosphere: View {
             let level = reduceMotion ? 0 : audioLevel(context.date)
             GeometryReader { proxy in
                 ZStack {
-                    Image("VoiceAtmosphere")
-                        .resizable()
+                    Group {
+                        if fillsCanvas { Image("VoiceAtmosphere").resizable().scaledToFill() }
+                        else { Image("VoiceAtmosphere").resizable() }
+                    }
                         .colorMultiply(Color(red: 0.994, green: 0.968, blue: 0.971))
                         .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
                         .distortionEffect(
                             ShaderLibrary.voiceCloudFlow(.float2(proxy.size), .float(time), .float(level)),
                             maxSampleOffset: CGSize(width: 18, height: 18),

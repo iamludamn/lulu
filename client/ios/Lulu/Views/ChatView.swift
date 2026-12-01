@@ -14,16 +14,22 @@ struct ChatView: View {
     @Binding var reading: ChatRow?
     let onReaderFrame: (ReaderFrame) -> Void
     @State private var bottomState = ChatBottomState()
-    @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    @State private var scrollPosition = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var composerBottom: CGFloat?
     @State private var sent = 0
     @State private var keeping: Set<String> = []
     @State private var floor: String?
     @State private var revealAnchor: RevealAnchor?
     @State private var metrics = Metrics()
+    @State private var detail: PadChatDetail?
+    @State private var detailMode = PadLayout.ChatDetailMode.closed
+    @State private var objectContext: ChatObjectContext?
     @Environment(\.topInset) private var topInset
     @Environment(\.openArtifact) private var openArtifact
+    @Environment(\.openSpace) private var openSpace
+    @Environment(\.artifactDownloads) private var downloads
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.padLayout) private var pad
 
     private static let bottom = "bottom"
     private static let page = 40
@@ -40,24 +46,26 @@ struct ChatView: View {
     private var reconnecting: Bool { snapshot.link == .offline }
 
     var body: some View {
-        let rows = chatRows(snapshot, entries: store.transcriptEntries, keeping: keeping)
+        let rows = chatRows(snapshot, entries: store.transcriptEntries, keeping: keeping, showsKeptCards: pad != nil)
         let start = startIndex(in: rows)
         let firstMessage = firstHistoryRowID(in: rows, startingAt: start)
         let measuredRow = revealAnchor?.id ?? firstMessage
-        ScrollViewReader { proxy in
+        let transcript = ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 4) {
                     if start > 0 || snapshot.view?.before != nil {
                         historyControl(rows, start: start, firstMessage: firstMessage)
                     }
                     ForEach(rows[start...]) { row in
-                        MessageRow(row: row, store: store, botId: bot.id, api: api, expanded: row.id == reading?.id,
-                                   onRead: { reading = $0 }, onOpen: openArtifact, onKept: onKept) { hold in
+                        MessageRow(row: row, store: store, botId: bot.id, api: api, expanded: pad == nil && row.id == reading?.id,
+                                   detailSelected: detailMode != .closed && detail?.source == row.artifactSourceID,
+                                   onRead: read, onOpen: openArtifact,
+                                   onSpace: showSpace, onKept: onKept) { hold in
                             if hold { keeping.insert(row.id) }
                             else { keeping.remove(row.id) }
                         }
                         .equatable()
-                            .padding(.bottom, row.tail && row.id != rows.last?.id ? 12 : 0)
+                            .padding(.bottom, row.tail && row.id != rows.last?.id ? (pad == nil ? 12 : 16) : 0)
                             .background {
                                 if row.id == measuredRow {
                                     Color.clear
@@ -71,12 +79,15 @@ struct ChatView: View {
                     }
                     Color.clear.frame(height: 1)
                         .id(Self.bottom)
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { metrics.bottomMarkerY = $0; updateBottomState() }
+                        .onGeometryChange(for: CGFloat?.self) { pad == nil ? $0.frame(in: .global).maxY : nil } action: { y in
+                            if let y { metrics.bottomMarkerY = y; updateBottomState() }
+                        }
                 }
+                .scrollTargetLayout(isEnabled: pad != nil)
                 .padding(.horizontal, 16)
                 .padding(.top, topInset + 8)
                 .padding(.bottom, 8)
-                .frame(maxWidth: 720)
+                .frame(maxWidth: pad?.chatWidth ?? 720)
                 .frame(maxWidth: .infinity)
                 .background { ChatScrollAnchor(metrics: metrics) }
             }
@@ -86,9 +97,20 @@ struct ChatView: View {
             } action: { _, _ in
                 settleLatest()
             }
+            .onScrollGeometryChange(for: CGFloat?.self) { geometry in
+                guard pad != nil else { return nil }
+                let latest = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
+                return max(0, latest - geometry.contentOffset.y)
+            } action: { _, distance in
+                if let distance {
+                    metrics.padDistanceFromLatest = distance
+                    updateBottomState()
+                }
+            }
             .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(pad == nil ? .bottom : .top, for: .alignment)
             .defaultScrollAnchor(revealAnchor == nil && bottomState.pinned ? .bottom : nil, for: .sizeChanges)
-            .scrollClipDisabled()
+            .scrollClipDisabled(pad == nil)
             .scrollDismissesKeyboard(.interactively)
             .onScrollPhaseChange { _, phase in
                 metrics.dragging = phase == .interacting || phase == .decelerating
@@ -147,50 +169,24 @@ struct ChatView: View {
             }
         }
         .animation(reduceMotion ? nil : .snappy, value: reconnecting)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if snapshot.halt == nil {
-                VStack(alignment: .leading, spacing: 4) {
-                    if busy {
-                        Button {
-                            store.abort()
-                        } label: {
-                            Label(stopping ? "正在停止…" : "停止生成", systemImage: "stop.fill")
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 32)
-                        }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .disabled(stopping)
-                        .padding(.leading, 16)
+        Group {
+            if pad != nil {
+                PadChatWorkspace(detail: detail, mode: $detailMode, botId: bot.id, api: api, panel: snapshot.panel,
+                                 dismissKeyboard: { composing.wrappedValue = false }, closeDetail: closeDetail,
+                                 askAboutDetail: askAboutDetail) {
+                    VStack(spacing: 0) {
+                        transcript.clipped()
+                        if snapshot.halt == nil { inputBar }
                     }
-                    Composer(draft: $draft, store: store, transcription: transcription, onTranscribed: transcribed, busy: busy, placeholder: placeholder, focused: composing, onSend: send)
                 }
-                    .background {
-                        GeometryReader { proxy in
-                            let bottom = max(containerBottomInset, proxy.safeAreaInsets.bottom)
-                            ChatEdgeBackdrop(edge: .bottom, fade: 96)
-                                .frame(height: proxy.size.height + bottom + 40)
-                                .offset(y: -40)
-                        }
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    }
-                    .background {
-                        ChatInputShield()
-                            .ignoresSafeArea(.container, edges: .bottom)
-                    }
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                        metrics.composerTop = frame.minY
-                        composerBottom = frame.maxY
-                        updateBottomState()
-                        settleLatest()
-                    }
-                    .modifier(ComposerKeyboardAvoidance(focused: composing.wrappedValue))
+            } else {
+                transcript.safeAreaInset(edge: .bottom, spacing: 0) {
+                    if snapshot.halt == nil { inputBar }
+                }
             }
         }
         .overlay {
-            if snapshot.halt == nil, let composerBottom {
+            if pad == nil, snapshot.halt == nil, let composerBottom {
                 GeometryReader { proxy in
                     let height = max(0, proxy.frame(in: .global).maxY - composerBottom)
                     ChatInputShield()
@@ -202,7 +198,7 @@ struct ChatView: View {
         }
         .overlayPreferenceValue(LongBubbleBounds.self) { bounds in
             GeometryReader { proxy in
-                if let row = reading, row.body != nil, let anchor = bounds[row.id] {
+                if pad == nil, let row = reading, row.body != nil, let anchor = bounds[row.id] {
                     Color.clear
                         .onGeometryChange(for: ReaderFrame.self) { _ in
                             let offset = proxy.frame(in: .global).origin
@@ -217,7 +213,94 @@ struct ChatView: View {
         }
         .sensoryFeedback(.impact(weight: .light), trigger: sent)
         .sensoryFeedback(.impact(weight: .light), trigger: reading?.id) { _, new in new != nil }
+        .sensoryFeedback(.selection, trigger: detailMode == .closed ? nil : detail?.id) { _, new in new != nil }
         .sensoryFeedback(.success, trigger: busy) { old, new in old && !new }
+        .onChange(of: snapshot.halt) { _, halt in
+            if halt != nil {
+                closeDetail()
+                detail = nil
+            }
+        }
+    }
+
+    private var inputControls: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let context = objectContext {
+                Button {
+                    objectContext = nil
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("关于\(context.title)")
+                            .lineLimit(1)
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.bold))
+                    }
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .foregroundStyle(Color.accentColor)
+                    .background(Color.accentColor.opacity(0.1), in: .capsule)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("移除\(context.title)的上下文")
+                .accessibilityHint("移除后，发送的消息会省略这项引用")
+                .padding(.horizontal, 16)
+            }
+            if busy {
+                Button {
+                    store.abort()
+                } label: {
+                    Label(stopping ? "正在停止…" : "停止生成", systemImage: "stop.fill")
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: pad == nil ? 32 : 44)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .disabled(stopping)
+                .padding(.leading, 16)
+                .padding(.bottom, 4)
+            }
+            Composer(draft: $draft, store: store, transcription: transcription, onTranscribed: transcribed,
+                     busy: busy, placeholder: placeholder, focused: composing, onSend: send)
+        }
+    }
+
+    @ViewBuilder
+    private var inputBar: some View {
+        if let pad {
+            inputControls
+                .frame(maxWidth: pad.chatWidth)
+                .padding(.top, objectContext == nil ? 8 : 0)
+                .modifier(PadComposerKeyboardAvoidance(focused: composing.wrappedValue))
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .top) { Divider() }
+        } else {
+            inputControls
+                .background {
+                    GeometryReader { proxy in
+                        let bottom = max(containerBottomInset, proxy.safeAreaInsets.bottom)
+                        ChatEdgeBackdrop(edge: .bottom, fade: 96)
+                            .frame(height: proxy.size.height + bottom + 40)
+                            .offset(y: -40)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+                .background {
+                    ChatInputShield()
+                        .ignoresSafeArea(.container, edges: .bottom)
+                }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    metrics.composerTop = frame.minY
+                    composerBottom = frame.maxY
+                    updateBottomState()
+                    settleLatest()
+                }
+                .modifier(ComposerKeyboardAvoidance(focused: composing.wrappedValue))
+        }
     }
 
     private func settleLatest() {
@@ -232,6 +315,7 @@ struct ChatView: View {
     }
 
     private var distanceFromLatest: CGFloat {
+        if pad != nil { return metrics.padDistanceFromLatest }
         guard metrics.composerTop > 0 else { return 0 }
         return max(0, metrics.bottomMarkerY - metrics.composerTop + 8)
     }
@@ -295,9 +379,44 @@ struct ChatView: View {
     private func submit(_ text: String, clearDraft: Bool) {
         guard !text.isEmpty else { return }
         followLatest()
-        store.submit(text)
+        store.submit(objectContext?.message(text) ?? text)
         sent += 1
         if clearDraft { draft = "" }
+    }
+
+    private func read(_ row: ChatRow) {
+        if pad == nil {
+            reading = row
+        } else if let body = row.body {
+            openDetail(.reply(title: longReplyTitle(body), text: body, row: row))
+        }
+    }
+
+    private func showSpace(_ address: ArtifactAddress, _ opening: SpaceOpening, _ source: String) {
+        if pad == nil || !address.isHTML {
+            openSpace(address, opening, source)
+        } else {
+            openDetail(.space(address: address, opening: opening, source: source))
+        }
+    }
+
+    private func openDetail(_ detail: PadChatDetail) {
+        downloads?.cancel()
+        self.detail = detail
+        detailMode = .automatic
+        objectContext = detail.context
+    }
+
+    private func closeDetail() {
+        detailMode = .closed
+        objectContext = nil
+    }
+
+    private func askAboutDetail(returnToChat: Bool) {
+        guard let detail else { return }
+        detailMode = returnToChat ? .closed : .automatic
+        objectContext = detail.context
+        composing.wrappedValue = true
     }
 
     private func historyControl(_ rows: [ChatRow], start: Int, firstMessage: String?) -> some View {
@@ -377,7 +496,9 @@ struct ChatView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, pad == nil ? 24 : 16)
+        .frame(maxWidth: pad?.chatWidth ?? .infinity)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -407,6 +528,7 @@ private final class Metrics {
     var visibleAnchor: RevealAnchor?
     var bottomMarkerY: CGFloat = 0
     var composerTop: CGFloat = 0
+    var padDistanceFromLatest: CGFloat = 0
     var dragging = false
 }
 

@@ -9,18 +9,35 @@ struct HTMLDocument: View {
     var bridge: SpaceBridge?
     var updates: SpaceUpdate?
     var showUpdatesInitially = false
+    var chatNavigation: PadChatDetailNavigation?
     @State private var showUpdates = false
     @State private var html: String?
     @State private var issue: String?
     @State private var refreshTask: Task<Void, Never>?
     @State private var loadAttempt = 0
     @State private var initialLoading = true
+    @Environment(\.requestedSpaceUpdates) private var requestedUpdates
 
     var body: some View {
+        if chatNavigation != nil {
+            document
+        } else {
+            document
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if let bridge {
+                        ToolbarItemGroup(placement: .topBarTrailing) { actions(bridge) }
+                    }
+                }
+        }
+    }
+
+    private var document: some View {
         Group {
             if let html {
                 HTMLPage(html: html, bridge: bridge, showLoading: refreshTask == nil)
-                    .ignoresSafeArea(edges: .bottom)
+                    .ignoresSafeArea(edges: chatNavigation == nil ? .bottom : [])
             } else if let issue {
                 ContentUnavailableView {
                     Label("加载失败", systemImage: "exclamationmark.triangle")
@@ -49,23 +66,30 @@ struct HTMLDocument: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            ZStack {
-                Wallpaper()
-                Rectangle().fill(.regularMaterial).ignoresSafeArea()
+            if chatNavigation == nil {
+                ZStack {
+                    Wallpaper()
+                    Rectangle().fill(.regularMaterial).ignoresSafeArea()
+                }
             }
         }
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if bridge?.preview == false, updates?.hasNewContent == true {
-                Button { showUpdates = true } label: {
-                    Label("有新内容", systemImage: "circle.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(8)
-                        .background(.thinMaterial)
+            VStack(spacing: 0) {
+                if let chatNavigation {
+                    chatNavigation.header(title: title, kind: "Space") {
+                        if let bridge { actions(bridge) }
+                    }
                 }
-                .buttonStyle(.plain)
+                if bridge?.preview == false, updates?.hasNewContent == true {
+                    Button { showUpdates = true } label: {
+                        Label("有新内容", systemImage: "circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(8)
+                            .background(.thinMaterial)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
         .sheet(isPresented: $showUpdates) {
@@ -74,29 +98,32 @@ struct HTMLDocument: View {
         .task(id: showUpdatesInitially) {
             if showUpdatesInitially { showUpdates = true }
         }
+        .onChange(of: requestedUpdates.wrappedValue, initial: true) { _, id in
+            guard let id, let bridge, !bridge.preview, id == bridge.space else { return }
+            showUpdates = true
+            requestedUpdates.wrappedValue = nil
+        }
         .onChange(of: updates, initial: true) { previous, current in
             if previous?.updatedAt != current?.updatedAt || previous?.version != current?.version ||
                 previous?.mode != current?.mode {
                 bridge?.invalidateManagedData(current)
             }
         }
-        .toolbar {
-            if let bridge {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if html != nil, bridge.preview || updates == nil || updates?.mode.kind == "manual" {
-                        if refreshTask != nil {
-                            ProgressView().accessibilityLabel("正在刷新")
-                        } else {
-                            Button("刷新", systemImage: "arrow.clockwise") { refresh(bridge) }
-                                .disabled(initialLoading)
-                        }
-                    }
-                    if !bridge.preview {
-                        Button(updates?.hasNewContent == true ? "有新内容" : "更新", systemImage: updates?.hasNewContent == true ? "bell.badge" : "clock") {
-                            showUpdates = true
-                        }
-                    }
-                }
+    }
+
+    @ViewBuilder
+    private func actions(_ bridge: SpaceBridge) -> some View {
+        if html != nil, bridge.preview || updates == nil || updates?.mode.kind == "manual" {
+            if refreshTask != nil {
+                ProgressView().accessibilityLabel("正在刷新")
+            } else {
+                Button("刷新", systemImage: "arrow.clockwise") { refresh(bridge) }
+                    .disabled(initialLoading)
+            }
+        }
+        if !bridge.preview {
+            Button(updates?.hasNewContent == true ? "有新内容" : "更新", systemImage: updates?.hasNewContent == true ? "bell.badge" : "clock") {
+                showUpdates = true
             }
         }
     }
@@ -213,6 +240,7 @@ private struct WebPage: UIViewRepresentable {
     let interactive: Bool
     let present: (HTMLPageEvent) -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
 
     func makeCoordinator() -> Coordinator { Coordinator(present: present) }
 
@@ -230,7 +258,7 @@ private struct WebPage: UIViewRepresentable {
         view.scrollView.backgroundColor = .clear
         view.navigationDelegate = context.coordinator
         view.scrollView.isScrollEnabled = interactive
-        view.isUserInteractionEnabled = interactive
+        view.isUserInteractionEnabled = interactive && enabled
         context.coordinator.dark = dark
         let prepared = HTMLTheme.prepared(html, network: bridge != nil)
         bridge?.attach(view, html: prepared)
@@ -242,6 +270,11 @@ private struct WebPage: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {
         let coordinator = context.coordinator
         coordinator.present = present
+        let acceptsInput = interactive && enabled
+        if view.isUserInteractionEnabled != acceptsInput {
+            if !acceptsInput { view.endEditing(true) }
+            view.isUserInteractionEnabled = acceptsInput
+        }
         let dark = scheme == .dark
         if coordinator.source != html {
             let prepared = HTMLTheme.prepared(html, network: bridge != nil)

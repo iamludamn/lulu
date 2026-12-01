@@ -35,6 +35,7 @@ struct ScheduleSummary: View {
     let rows: [ScheduledTaskRow]
     let expandsInline: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.padLayout) private var pad
     @State private var expanded = false
 
     private var showsDetails: Bool { !expandsInline || expanded }
@@ -54,9 +55,10 @@ struct ScheduleSummary: View {
 
     private func summary(next: ScheduledTaskRow?) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
+            let headingLayout = pad?.accessibilityText == true ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+            headingLayout {
                 Label("定时任务", systemImage: "clock").font(.subheadline.weight(.semibold))
-                Spacer()
+                if pad?.accessibilityText != true { Spacer() }
                 if expandsInline && !rows.isEmpty {
                     Button {
                         withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
@@ -79,6 +81,7 @@ struct ScheduleSummary: View {
                         Spacer(minLength: 12)
                         event(row, alignment: .trailing)
                     }
+                    .fixedSize(horizontal: pad != nil, vertical: false)
                     VStack(alignment: .leading, spacing: 8) {
                         time(date)
                         event(row, alignment: .leading)
@@ -131,19 +134,45 @@ struct ScheduleSummary: View {
 
 private struct ScheduleDetailRow: View {
     let row: ScheduledTaskRow
+    @Environment(\.padLayout) private var pad
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(row.name).font(.subheadline.weight(.semibold))
-                Text(row.summaryLabel).font(.caption).foregroundStyle(.secondary)
+        Group {
+            if pad != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        name
+                        Spacer(minLength: 12)
+                        schedule
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 6) {
+                        name
+                        schedule
+                    }
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    name
+                    Spacer()
+                    schedule
+                }
             }
-            Spacer()
-            Text(row.upcomingAt.map(nextLabel) ?? row.state.label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
+    }
+
+    private var name: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(row.name).font(.subheadline.weight(.semibold))
+            Text(row.summaryLabel).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var schedule: some View {
+        Text(row.upcomingAt.map(nextLabel) ?? row.state.label)
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 
     private func nextLabel(_ ms: Double) -> String {
@@ -161,11 +190,13 @@ struct ScheduleOverview: View {
             List(ScheduledTaskRow.upcomingFirst(rows)) { row in
                 ScheduleDetailRow(row: row)
             }
+            .padFormColumn()
             .overlay { if rows.isEmpty { ContentUnavailableView("暂无定时任务", systemImage: "clock") } }
             .navigationTitle("定时任务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
+        .padSheet(.form)
     }
 
 }
@@ -173,6 +204,7 @@ struct ScheduleOverview: View {
 struct ScheduleView: View {
     let botId: String
     let api: Api
+    @Environment(\.padLayout) private var pad
 
     var body: some View {
         Loaded(load: { try await api.schedules(botId) }) { entries in
@@ -183,6 +215,7 @@ struct ScheduleView: View {
                     Text("在对话里让 lulu 定时做事，任务会出现在这里。")
                 }
             }
+            .padFormColumn()
             .overlay { if entries.isEmpty { ContentUnavailableView("暂无定时任务", systemImage: "clock") } }
         }
         .navigationTitle("定时任务")
@@ -191,13 +224,7 @@ struct ScheduleView: View {
 
     private func row(_ entry: ScheduleEntry) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(entry.name)
-                Spacer()
-                Text(stateLabel(entry.state))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(entry.state == .active ? Color.green : .secondary)
-            }
+            heading(entry)
             Text(scheduleText(entry.schedule)).font(.subheadline).foregroundStyle(.secondary)
             if let next = entry.nextRunAt, entry.state == .active {
                 Text("下次 \(time(next))").font(.caption).foregroundStyle(.secondary)
@@ -209,6 +236,22 @@ struct ScheduleView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func heading(_ entry: ScheduleEntry) -> some View {
+        let status = Text(stateLabel(entry.state))
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(entry.state == .active ? Color.green : .secondary)
+        if pad != nil {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) { Text(entry.name); Spacer(); status }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 4) { Text(entry.name); status }
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline) { Text(entry.name); Spacer(); status }
+        }
     }
 
     private func time(_ ms: Double) -> String {

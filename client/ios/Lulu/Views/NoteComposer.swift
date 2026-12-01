@@ -8,6 +8,9 @@ struct NoteComposer: View {
     let onAttach: () -> Void
     let onMicrophone: () -> Void
     let onCancelVoice: () -> Void
+    @Environment(\.padLayout) private var pad
+
+    private var controlSize: CGFloat { pad == nil ? noteToolbarButtonSize : 44 }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -17,7 +20,7 @@ struct NoteComposer: View {
                     else { Image(systemName: "paperclip").font(.system(size: 17, weight: .medium)) }
                 }
                 .foregroundStyle(.primary)
-                .frame(width: noteToolbarButtonSize, height: noteToolbarButtonSize)
+                .frame(width: controlSize, height: controlSize)
                 .contentShape(.circle)
             }
             .buttonStyle(.plain)
@@ -36,7 +39,7 @@ struct NoteComposer: View {
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(transcription.recording ? Color.red : Color.primary)
                     .opacity(voiceAvailable || dictating ? 1 : 0.55)
-                    .frame(width: noteToolbarButtonSize, height: noteToolbarButtonSize)
+                    .frame(width: controlSize, height: controlSize)
                     .contentShape(.circle)
             }
             .buttonStyle(.plain)
@@ -74,14 +77,14 @@ struct NoteComposer: View {
                 Image(systemName: "xmark")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 36)
+                    .frame(width: pad == nil ? 36 : 44, height: pad == nil ? 36 : 44)
                     .contentShape(.circle)
             }
             .buttonStyle(PressHighlight(shape: Circle(), amount: 0.12))
             .accessibilityLabel("结束听写并保留已转写文字")
             .padding(.trailing, 2)
         }
-        .frame(height: noteToolbarButtonSize)
+        .frame(height: controlSize)
         .contentShape(.capsule)
         .glassEffect(.regular, in: .capsule)
     }

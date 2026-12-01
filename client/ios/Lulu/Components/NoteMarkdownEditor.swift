@@ -8,11 +8,21 @@ struct NoteMarkdownEditor: UIViewRepresentable {
     let label: String
     let dictating: Bool
     let dictation: String
+    var handle: Handle?
     let onText: (String, NSRange) -> Void
     let onSelection: (NSRange) -> Void
     let onEnd: () -> Void
     let onChooseFile: (NSRange) -> Void
     let onPaste: (UIPasteboard, NSRange) -> Bool
+
+    @MainActor
+    final class Handle {
+        weak var view: Editor?
+
+        func resign() {
+            view?.resignFirstResponder()
+        }
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -29,6 +39,7 @@ struct NoteMarkdownEditor: UIViewRepresentable {
         view.smartDashesType = .no
         view.smartQuotesType = .no
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        handle?.view = view
         return view
     }
 
@@ -69,6 +80,7 @@ struct NoteMarkdownEditor: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: Editor, coordinator: Coordinator) {
+        if let handle = coordinator.editor.handle, handle.view === view { handle.view = nil }
         view.delegate = nil
         view.resignFirstResponder()
     }

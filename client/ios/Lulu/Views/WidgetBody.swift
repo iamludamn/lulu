@@ -12,6 +12,7 @@ struct WidgetBody: View {
     @State private var completion: Completion?
     @State private var showsCompleted = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.padLayout) private var pad
 
     private struct Completion: Equatable {
         let id = UUID()
@@ -39,10 +40,14 @@ struct WidgetBody: View {
         case .timeline(let events):
             timeline(events)
         case .note(let markdown):
-            MarkdownText(text: markdown)
+            let note = MarkdownText(text: markdown)
                 .font(compact ? .footnote : .callout)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0.75), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            if pad != nil {
+                note
+            } else {
+                note.mask(LinearGradient(stops: [.init(color: .black, location: 0.75), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            }
         case .media(let src, let caption):
             media(src, caption: caption)
         case .space(let src, _, _, let preview):
@@ -312,14 +317,17 @@ struct WidgetBody: View {
                     .font(.subheadline.weight(.medium))
                     .strikethrough(item.done == true)
                     .foregroundStyle(item.done == true ? .secondary : .primary)
-                    .lineLimit(1)
+                    .lineLimit(pad == nil ? 1 : nil)
                 if let subtitle = item.subtitle, !compact {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(pad == nil ? 1 : nil)
                 }
             }
             Spacer(minLength: 6)
             if let value = item.value {
-                Text(value).font(.subheadline.monospacedDigit()).foregroundStyle(item.tone == .bad || item.tone == .warn ? item.tone!.color : .secondary).lineLimit(1)
+                Text(value)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(item.tone == .bad || item.tone == .warn ? item.tone!.color : .secondary)
+                    .lineLimit(pad == nil ? 1 : nil)
             }
         }
         .padding(.vertical, widget.size == .l ? 6 : 4)
@@ -347,15 +355,15 @@ struct WidgetBody: View {
                     Text(date, format: .dateTime.hour().minute())
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .frame(width: 42, alignment: .leading)
+                        .frame(width: pad == nil ? 42 : nil, alignment: .leading)
                         .padding(.top, 1)
                     RoundedRectangle(cornerRadius: 2).fill((event.tone ?? .accent).color).frame(width: 3)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(event.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(event.title).font(.subheadline.weight(.semibold)).lineLimit(pad == nil ? 1 : nil)
                         Text(event.detail ?? date.formatted(.relative(presentation: .named)))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(pad == nil ? 1 : nil)
                     }
                 }
                 .opacity((event.end ?? event.at) < now ? 0.55 : 1)
@@ -400,7 +408,9 @@ struct WidgetBody: View {
                 Button { onPrompt(button.prompt) } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         Image(systemName: button.icon ?? "sparkles").font(.body.weight(.semibold)).foregroundStyle(Color.accentColor)
-                        Text(button.label).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                        Text(button.label).font(.subheadline.weight(.semibold))
+                            .lineLimit(pad == nil ? 2 : nil)
+                            .multilineTextAlignment(.leading)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)

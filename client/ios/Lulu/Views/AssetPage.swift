@@ -7,6 +7,7 @@ struct AssetPage: View {
     let botId: String
     let api: Api
     var scale: CGFloat = 0.5
+    var fallbackLabel: String?
     @Environment(\.artifactDownloads) private var downloads
     @State private var excerpt: String?
     @State private var thumbnail: UIImage?
@@ -14,7 +15,9 @@ struct AssetPage: View {
     var body: some View {
         Group {
             if let thumbnail {
-                Image(uiImage: thumbnail).resizable().scaledToFill()
+                Color.clear.overlay {
+                    Image(uiImage: thumbnail).resizable().scaledToFill()
+                }
             } else if let excerpt {
                 Color.clear.overlay(alignment: .topLeading) {
                     MarkdownText(text: excerpt, document: true)
@@ -24,6 +27,14 @@ struct AssetPage: View {
                         .scaleEffect(scale, anchor: .topLeading)
                 }
                 .allowsHitTesting(false)
+            } else if let fallbackLabel {
+                Label(fallbackLabel, systemImage: "doc.text")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.primary.opacity(0.06), in: .capsule)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Color.clear
             }
