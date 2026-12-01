@@ -1,6 +1,6 @@
 # lulu
 
-A self-hosted personal AI assistant with an iOS app, durable conversations, memory, scheduled tasks, and tool execution. Use the web interface to configure MCP services.
+A self-hosted personal AI assistant with an iOS app, durable conversations, memory, scheduled tasks, and tool execution. The web home page at `/` includes an interactive product demo. Use `/mcp` to configure MCP services.
 
 lulu builds on the Pi packages from Earendil. A Cloudflare Worker serves the API and web configuration interface. Durable Objects keep conversations and memory, D1 stores artifact and application metadata, and an S3-compatible bucket holds artifact content. E2B supplies optional execution environments.
 

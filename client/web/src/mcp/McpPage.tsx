@@ -30,6 +30,7 @@ function noticeFromLocation(): Notice | undefined {
 }
 
 export function McpPage() {
+  useEffect(() => { document.title = "MCP 连接管理 · lulu"; }, []);
   const [token, setToken] = useState(savedToken);
   const [invalid, setInvalid] = useState(false);
   const [view, setView] = useState<McpRegistryView | undefined>(undefined);
