@@ -39,11 +39,12 @@ export async function noteApi(request: Request, path: "/notes" | "/notes/pin", s
       const params = new URL(request.url).searchParams;
       const id = params.get("id");
       const time = params.get("updatedAt");
-      if (id === null && time === null) return json(await store.list());
+      const includeDeleted = params.get("includeDeleted") === "1";
+      if (id === null && time === null) return json(await store.list(undefined, includeDeleted));
       const updatedAt = Number(time);
       if (!id || !NOTE_ID.test(id) || time === null || !/^\d+$/.test(time) || !Number.isSafeInteger(updatedAt))
         return json({ error: "Invalid notes cursor" }, 400);
-      return json(await store.list({ id: id.toLowerCase(), updatedAt }));
+      return json(await store.list({ id: id.toLowerCase(), updatedAt }, includeDeleted));
     }
     const raw = await readBody(request);
     if (raw === undefined) return json({ error: "Note too large" }, 413);
@@ -63,6 +64,8 @@ export async function noteApi(request: Request, path: "/notes" | "/notes/pin", s
     }
     if (!Value.Check(NoteMutation, input) || new Set(input.content.blocks.map(({ id }) => id.toLowerCase())).size !== input.content.blocks.length)
       return json({ error: "Invalid note" }, 400);
+    if (input.deleted && (input.content.title !== "" || input.content.blocks.length !== 0))
+      return json({ error: "Invalid deleted note" }, 400);
     if (JSON.stringify(input.content).length > MAX_CONTENT_CHARS) return json({ error: "Note too large" }, 413);
     const result = await store.write(input);
     switch (result.status) {

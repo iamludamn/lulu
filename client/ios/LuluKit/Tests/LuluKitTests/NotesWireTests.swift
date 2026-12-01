@@ -16,6 +16,28 @@ import Testing
     #expect(saved.content == content)
 }
 
+@Test func deletionRoundTripsWithAStableRequestAndReadsOlderRevisions() throws {
+    let id = UUID()
+    let mutation = NoteMutation(id: id, requestId: UUID(), baseRevision: 3, editedAt: 100,
+                                content: NotePayload(title: "", blocks: []), deleted: true)
+    let saved = try JSONDecoder().decode(NoteMutation.self, from: JSONEncoder().encode(mutation))
+    #expect(saved.requestId == mutation.requestId)
+    #expect(saved.deleted == true)
+    #expect(saved.content == NotePayload(title: "", blocks: []))
+
+    let gallery = try JSONDecoder().decode(NoteGallery.self, from: Data("""
+    {"notes":[{"id":"\(id)","revision":4,"editedAt":100,"updatedAt":200,"deleted":true,"title":"","blocks":[]},
+              {"id":"\(UUID())","revision":1,"editedAt":50,"updatedAt":60,"title":"Legacy","blocks":[]}],"pinned":[]}
+    """.utf8))
+    #expect(gallery.notes.map(\.deleted) == [true, nil])
+    let conflict = Data("""
+    {"error":"revision_conflict","latest":{"id":"\(id)","revision":4,"editedAt":100,
+    "updatedAt":200,"deleted":true,"title":"","blocks":[]}}
+    """.utf8)
+    let error = try #require(NoteRequestError.response(status: 409, data: conflict) as? NoteConflictError)
+    #expect(error.latest == gallery.notes.first)
+}
+
 @Test func noteSaveClassifiesConflictAndPermanentFailures() throws {
     let id = UUID()
     let response = Data("""
@@ -77,4 +99,16 @@ import Testing
     #expect((second as NSString).replacingCharacters(in: empty.range, with: empty.text) == source + "\n")
     let code = "```text\n- [ ] 示例"
     #expect(MarkdownBlock.listReturn(in: code, replacing: NSRange(location: code.utf16.count, length: 0)) == nil)
+}
+
+@Test func liveMarkdownUsesTheOriginalUTF16RangesAfterAnEdit() throws {
+    for lead in ["中文", "👩🏽‍💻 中文"] {
+        let source = "## 标题\r\n\r\n\(lead) **重点**、`命令`和[说明](https://example.com)\r\n\r\n```\r\n**原文**\r\n```"
+        let spans = MarkdownBlock.parse(source).flatMap { $0.inlineStyles(in: source) }
+        let words = spans.map { (source as NSString).substring(with: $0.range) }
+        #expect(words == ["重点", "命令", "说明"])
+        #expect(spans.first?.intent.contains(.stronglyEmphasized) == true)
+        #expect(spans.dropFirst().first?.intent.contains(.code) == true)
+        #expect(spans.last?.isLink == true)
+    }
 }

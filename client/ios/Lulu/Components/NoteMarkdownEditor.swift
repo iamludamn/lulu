@@ -31,7 +31,7 @@ struct NoteMarkdownEditor: UIViewRepresentable {
         view.delegate = context.coordinator
         view.backgroundColor = .clear
         view.tintColor = .label
-        view.font = .preferredFont(forTextStyle: .body)
+        view.font = view.typography.font()
         view.adjustsFontForContentSizeCategory = true
         view.isScrollEnabled = false
         view.textContainer.lineFragmentPadding = 0
@@ -54,7 +54,7 @@ struct NoteMarkdownEditor: UIViewRepresentable {
         if dictating, !dictation.isEmpty, Range(selection, in: text) != nil {
             let preview = NSMutableAttributedString(
                 string: (text as NSString).replacingCharacters(in: selection, with: dictation),
-                attributes: [.font: view.font ?? UIFont.preferredFont(forTextStyle: .body), .foregroundColor: UIColor.label]
+                attributes: [.font: view.typography.font(), .foregroundColor: UIColor.label]
             )
             preview.addAttribute(.foregroundColor, value: UIColor.secondaryLabel,
                                  range: NSRange(location: selection.location, length: dictation.utf16.count))
@@ -69,6 +69,7 @@ struct NoteMarkdownEditor: UIViewRepresentable {
             if view.selectedRange != selection && NSMaxRange(selection) <= text.utf16.count {
                 view.selectedRange = selection
             }
+            view.styleMarkdown(text)
         }
     }
 
@@ -86,8 +87,64 @@ struct NoteMarkdownEditor: UIViewRepresentable {
 
     final class Editor: UITextView {
         var onPaste: ((UIPasteboard, NSRange) -> Bool)?
-        var showingDictation = false
+        var showingDictation = false {
+            didSet { if showingDictation { styledSource = nil } }
+        }
+        private var styledSource: String?
+        private var styledSize: UIContentSizeCategory?
         private var requestedFocus = false
+
+        var typography: NoteTypography { NoteTypography(category: traitCollection.preferredContentSizeCategory) }
+
+        func styleMarkdown(_ source: String) {
+            let size = traitCollection.preferredContentSizeCategory
+            guard styledSource != source || styledSize != size else { return }
+            styledSource = source
+            styledSize = size
+            let body = typography.font()
+            let base: [NSAttributedString.Key: Any] = [.font: body, .foregroundColor: UIColor.label]
+            textStorage.beginEditing()
+            textStorage.setAttributes(base, range: NSRange(location: 0, length: textStorage.length))
+            for block in MarkdownBlock.parse(source) {
+                var style = UIFont.TextStyle.body
+                var heading = false
+                var code = false
+                switch block.content {
+                case .heading(let level, _):
+                    style = level <= 2 ? .title3 : .headline
+                    heading = true
+                case .code:
+                    code = true
+                    textStorage.addAttribute(.backgroundColor, value: UIColor.secondarySystemFill, range: block.range)
+                case .quote, .rule:
+                    textStorage.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: block.range)
+                case .item(_, _, let text), .task(_, _, let text, _):
+                    let marker = NSRange(location: block.range.location, length: block.range.length - text.utf16.count)
+                    textStorage.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: marker)
+                default:
+                    break
+                }
+                let font = typography.font(style, bold: heading, code: code)
+                textStorage.addAttribute(.font, value: font, range: block.range)
+                for span in block.inlineStyles(in: source) {
+                    let inlineCode = span.intent.contains(.code)
+                    let inlineFont = typography.font(style, bold: heading || span.intent.contains(.stronglyEmphasized),
+                                                     italic: span.intent.contains(.emphasized), code: inlineCode)
+                    textStorage.addAttribute(.font, value: inlineFont, range: span.range)
+                    if inlineCode {
+                        textStorage.addAttribute(.backgroundColor, value: UIColor.secondarySystemFill, range: span.range)
+                    }
+                    if span.intent.contains(.strikethrough) {
+                        textStorage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: span.range)
+                    }
+                    if span.isLink {
+                        textStorage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: span.range)
+                    }
+                }
+            }
+            textStorage.endEditing()
+            typingAttributes = base
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()

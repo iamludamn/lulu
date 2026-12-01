@@ -46,6 +46,7 @@ struct Note: Identifiable, Equatable, Codable {
 
     let id: UUID
     var revision: Int
+    var deleted: Bool?
     var title: String
     var editedAt: Double
     var blocks: [Block]
@@ -61,6 +62,7 @@ struct Note: Identifiable, Equatable, Codable {
     init(_ revision: NoteRevision) {
         id = revision.id
         self.revision = revision.revision
+        deleted = revision.deleted
         title = revision.title
         editedAt = revision.editedAt
         blocks = revision.blocks.map(Block.init)
@@ -124,6 +126,18 @@ final class NoteStore {
         var conflicts: [UUID: Note] = [:]
         var missingConflicts: Set<UUID> = []
         var rejected: [UUID: String] = [:]
+
+        mutating func removeNote(_ id: UUID) {
+            notes.removeAll { $0.id == id }
+            dirty.remove(id)
+            pending[id] = nil
+            conflicts[id] = nil
+            missingConflicts.remove(id)
+            rejected[id] = nil
+            let key = id.uuidString.lowercased()
+            pinned.remove(key)
+            pinChanges[key] = nil
+        }
     }
 
     private struct SyncEndpoint {
@@ -157,7 +171,7 @@ final class NoteStore {
     @ObservationIgnored private var refreshing = false
     @ObservationIgnored private var refreshAgain = false
 
-    var notes: [Note] { state.notes }
+    var notes: [Note] { state.notes.filter { $0.deleted != true } }
     var pinnedIDs: Set<String> { state.pinned }
     var conflicts: [UUID: Note] { state.conflicts }
     var syncError: String? { recoveryError ?? storageError ?? networkError }
@@ -226,12 +240,12 @@ final class NoteStore {
             do {
                 let ref = try await endpoint.api.uploadNoteAttachment(endpoint.bot, uploadId: upload.id, filename: upload.filename,
                                                                      data: upload.data, token: endpoint.token)
-                guard let self, var note = notes.first(where: { $0.id == id }) else { return }
+                guard let self, attachments[id]?.id == upload.id, var note = notes.first(where: { $0.id == id }) else { return }
                 note.insertFile(ref, at: upload.point)
                 update(note)
                 attachments[id] = nil
             } catch {
-                self?.attachmentErrors[id] = error.localizedDescription
+                if self?.attachments[id]?.id == upload.id { self?.attachmentErrors[id] = error.localizedDescription }
             }
         }
     }
@@ -246,11 +260,42 @@ final class NoteStore {
 
     func update(_ note: Note) {
         guard recoveryError == nil, let index = state.notes.firstIndex(where: { $0.id == note.id }),
-              state.notes[index].payload != note.payload else { return }
+              state.notes[index].deleted != true, state.notes[index].payload != note.payload else { return }
         state.notes[index].title = note.title
         state.notes[index].blocks = note.blocks
         state.notes[index].editedAt = (Date.now.timeIntervalSince1970 * 1000).rounded(.down)
         markChanged(note.id)
+    }
+
+    func delete(_ id: UUID) {
+        guard recoveryError == nil, let index = state.notes.firstIndex(where: { $0.id == id }) else { return }
+        var next = state
+        let note = next.notes[index]
+        let cloud = next.conflicts[id]
+        let localOnly = note.revision == 0 && next.pending[id] == nil && !hasConflict(id)
+        if endpoint == nil || cloud?.deleted == true || localOnly {
+            let key = id.uuidString.lowercased()
+            let unpin = endpoint != nil && cloud?.deleted != true && (next.pinned.contains(key) || next.pinChanges[key] != nil)
+            next.removeNote(id)
+            if unpin { next.pinChanges[key] = false }
+        } else {
+            if let cloud {
+                next.notes[index].revision = cloud.revision
+                next.pending[id] = nil
+            }
+            next.conflicts[id] = nil
+            next.missingConflicts.remove(id)
+            next.rejected[id] = nil
+            next.notes[index].deleted = true
+            next.dirty.insert(id)
+        }
+        do {
+            try persist(next)
+            state = next
+            attachments[id] = nil
+            attachmentErrors[id] = nil
+            if endpoint != nil { scheduleSync() }
+        } catch {}
     }
 
     func adoptCloudVersion(_ id: UUID) {
@@ -262,22 +307,26 @@ final class NoteStore {
     }
 
     private func resolve(_ id: UUID, keepCopy: Bool) {
-        guard attachments[id] == nil, let cloud = conflicts[id], let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        guard attachments[id] == nil, let cloud = conflicts[id], let index = state.notes.firstIndex(where: { $0.id == id }) else { return }
         var next = state
         if keepCopy {
-            let local = notes[index]
+            let local = state.notes[index]
             var copy = Note(title: local.title)
             copy.editedAt = local.editedAt
             copy.blocks = local.blocks
             next.notes.append(copy)
             next.dirty.insert(copy.id)
         }
-        next.notes[index] = cloud
-        next.dirty.remove(id)
-        next.pending[id] = nil
-        next.conflicts[id] = nil
-        next.missingConflicts.remove(id)
-        next.rejected[id] = nil
+        if cloud.deleted == true {
+            next.removeNote(id)
+        } else {
+            next.notes[index] = cloud
+            next.dirty.remove(id)
+            next.pending[id] = nil
+            next.conflicts[id] = nil
+            next.missingConflicts.remove(id)
+            next.rejected[id] = nil
+        }
         do {
             try persist(next)
             state = next
@@ -410,6 +459,16 @@ final class NoteStore {
     private func merge(_ gallery: NoteGallery) {
         for revision in gallery.notes {
             let id = revision.id
+            if revision.deleted == true {
+                guard let local = state.notes.first(where: { $0.id == id }) else { continue }
+                if local.deleted == true || (!hasLocalEdits(id) && attachments[id] == nil) {
+                    state.removeNote(id)
+                } else {
+                    state.conflicts[id] = Note(revision)
+                    state.missingConflicts.remove(id)
+                }
+                continue
+            }
             if hasConflict(id) {
                 if revision.revision > (conflicts[id]?.revision ?? notes.first(where: { $0.id == id })?.revision ?? 0) {
                     state.conflicts[id] = Note(revision)
@@ -418,8 +477,8 @@ final class NoteStore {
                 continue
             }
             guard !hasLocalEdits(id) else { continue }
-            if let index = notes.firstIndex(where: { $0.id == id }) {
-                if revision.revision > notes[index].revision { state.notes[index] = Note(revision) }
+            if let index = state.notes.firstIndex(where: { $0.id == id }) {
+                if revision.revision > state.notes[index].revision { state.notes[index] = Note(revision) }
             } else {
                 state.notes.append(Note(revision))
             }
@@ -431,15 +490,24 @@ final class NoteStore {
     }
 
     private func upload(_ id: UUID, via endpoint: SyncEndpoint) async throws {
-        guard let note = notes.first(where: { $0.id == id }) else { return }
-        let mutation = state.pending[id] ?? NoteMutation(id: id, requestId: UUID(), baseRevision: note.revision,
-                                                        editedAt: note.editedAt, content: note.payload)
+        guard let note = state.notes.first(where: { $0.id == id }) else { return }
+        let deleting = note.deleted == true
+        let mutation = state.pending[id] ?? NoteMutation(
+            id: id, requestId: UUID(), baseRevision: note.revision,
+            editedAt: deleting ? (Date.now.timeIntervalSince1970 * 1000).rounded(.down) : note.editedAt,
+            content: deleting ? NotePayload(title: "", blocks: []) : note.payload, deleted: note.deleted
+        )
         state.pending[id] = mutation
         try persist(state)
         do {
             let result = try await endpoint.api.saveNote(endpoint.bot, mutation: mutation, token: endpoint.token)
-            guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
-            if notes[index].payload == mutation.content, notes[index].editedAt == mutation.editedAt {
+            guard let index = state.notes.firstIndex(where: { $0.id == id }) else { return }
+            if result.deleted == true {
+                state.removeNote(id)
+            } else if mutation.deleted == true {
+                throw NoteRequestError.validation("服务器未确认删除，请更新后重试。")
+            } else if state.notes[index].deleted != true, state.notes[index].payload == mutation.content,
+                      state.notes[index].editedAt == mutation.editedAt {
                 state.notes[index] = Note(result)
                 state.dirty.remove(id)
             } else {
@@ -448,16 +516,26 @@ final class NoteStore {
             }
             state.pending[id] = nil
         } catch let conflict as NoteConflictError {
-            if let latest = conflict.latest, latest.id == id, latest.revision > mutation.baseRevision {
-                state.conflicts[id] = Note(latest)
+            guard let index = state.notes.firstIndex(where: { $0.id == id }) else { return }
+            let latest = conflict.latest.flatMap { $0.id == id && $0.revision > mutation.baseRevision ? $0 : nil }
+            if state.notes[index].deleted == true, latest?.deleted == true {
+                state.removeNote(id)
             } else {
-                state.missingConflicts.insert(id)
+                state.notes[index].deleted = nil
+                if let latest {
+                    state.conflicts[id] = Note(latest)
+                } else {
+                    state.missingConflicts.insert(id)
+                }
             }
         } catch let error as NoteRequestError {
             switch error {
             case .validation, .rejected:
                 state.pending[id] = nil
-                if let current = notes.first(where: { $0.id == id }),
+                if mutation.deleted == true, let index = state.notes.firstIndex(where: { $0.id == id }) {
+                    state.notes[index].deleted = nil
+                    state.rejected[id] = "删除未同步，请确认服务器支持删除后重试。"
+                } else if let current = notes.first(where: { $0.id == id }),
                    current.payload == mutation.content, current.editedAt == mutation.editedAt {
                     state.rejected[id] = error.localizedDescription
                 } else if debounce == nil {

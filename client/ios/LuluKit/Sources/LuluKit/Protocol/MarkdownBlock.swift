@@ -15,6 +15,24 @@ public struct MarkdownBlock {
     public let range: NSRange
     public let content: Content
 
+    public func inlineStyles(in source: String) -> [(range: NSRange, intent: InlinePresentationIntent, isLink: Bool)] {
+        if case .code = content { return [] }
+        guard let indices = Range(range, in: source) else { return [] }
+        let fragment = String(source[indices])
+        guard fragment.contains(where: { "*_~`[<".contains($0) }) else { return [] }
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
+                                                               appliesSourcePositionAttributes: true)
+        guard let parsed = try? AttributedString(markdown: fragment, options: options) else { return [] }
+        return parsed.runs.compactMap { run in
+            let intent = run.inlinePresentationIntent ?? []
+            guard !intent.isEmpty || run.link != nil,
+                  let position = run.markdownSourcePosition,
+                  let indices = Range(position, in: fragment) else { return nil }
+            let local = NSRange(indices, in: fragment)
+            return (NSRange(location: range.location + local.location, length: local.length), intent, run.link != nil)
+        }
+    }
+
     public static func parse(_ source: String) -> [Self] {
         let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         var position = 0
