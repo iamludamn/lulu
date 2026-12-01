@@ -15,18 +15,17 @@ export default defineConfig({
       registerType: "autoUpdate",
       includeAssets: ["icon.svg"],
       manifest: {
-        name: "lulu 个人 AI 助手",
+        name: "lulu Personal Agent",
         short_name: "lulu",
         display: "standalone",
         orientation: "portrait",
-        background_color: "#fbfcf7",
-        theme_color: "#fbfcf7",
+        background_color: "#f5f8fa",
+        theme_color: "#f5f8fa",
         icons: [
           { src: "icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,webmanifest,webp}"],
         navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
         runtimeCaching: [
           {

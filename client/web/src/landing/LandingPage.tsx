@@ -1,26 +1,47 @@
+import { useState } from "react";
 import {
+  AlarmClock,
   AudioLines,
-  BellRing,
   BookOpen,
-  CalendarDays,
+  CheckCheck,
+  CirclePlay,
+  CloudSun,
   CodeXml,
-  Compass,
-  FileText,
   GitFork,
-  MapPinned,
-  MessageCircle,
-  Mic,
-  NotebookPen,
-  Orbit,
-  PanelsTopLeft,
+  Layers2,
   Plug,
   Server,
+  SlidersHorizontal,
 } from "lucide-react";
-import { TripDemo } from "./TripDemo";
+import { AgentDemo, type DemoMode } from "./AgentDemo";
 import "./landing.css";
+import "./terminal.css";
 
-const repository = "https://github.com/iamludamn/lulu";
-const setupGuide = `${repository}/blob/main/docs/deployment.md`;
+const repo = "https://github.com/iamludamn/lulu";
+const deployGuide = `${repo}/blob/main/docs/deployment.md`;
+
+const capabilities = [
+  {
+    icon: Layers2,
+    title: "记住你的偏好",
+    text: "跨对话保留你的习惯和常用格式。下次开口，lulu 可以接着上次的上下文工作。",
+  },
+  {
+    icon: AlarmClock,
+    title: "到点自己开工",
+    text: "设好一次或每天重复的任务。时间一到，lulu 就在后台开始执行，也能按时在对话里提醒你。",
+  },
+  {
+    icon: Plug,
+    title: "调用你接入的工具",
+    text: "通过 MCP 接入常用服务。需要运行命令、整理数据或生成文件时，lulu 可以使用独立沙箱。",
+  },
+  {
+    icon: CheckCheck,
+    title: "卡片交付，留不留你定",
+    text: "在对话里预览成果，把可操作的清单和小组件加入视图，把要留下的文件收藏到笔记。",
+  },
+];
 
 function Wordmark() {
   return (
@@ -31,211 +52,120 @@ function Wordmark() {
   );
 }
 
-function Features() {
-  return (
-    <section id="features" className="landing-section feature-section" aria-labelledby="features-title">
-      <div className="section-intro">
-        <h2 id="features-title">路上的事，也交给 lulu。</h2>
-        <p>从出发前的提醒，到下一次想去的地方。</p>
-      </div>
-      <div className="features-grid">
-        <article className="feature-story">
-          <div className="feature-illustration memory-illustration" aria-hidden="true">
-            <div className="memory-paper">
-              <span>
-                <MapPinned />
-                记忆摘录
-              </span>
-              <strong>喜欢有湖的路线</strong>
-              <small>来自上一次徒步的对话</small>
-            </div>
-          </div>
-          <h3>
-            <Orbit />
-            记得上次聊到哪儿
-          </h3>
-          <p>lulu 会把对话里的偏好带到下一次。再问周末去哪儿时，你可以从上次那片湖说起。</p>
-        </article>
-        <article className="feature-story">
-          <div className="feature-illustration schedule-illustration" aria-hidden="true">
-            <div className="alarm-slip">
-              <span>
-                <CalendarDays />
-                周六早晨
-              </span>
-              <strong>07:30</strong>
-              <small>
-                <BellRing />
-                出发前检查背包
-              </small>
-            </div>
-          </div>
-          <h3>
-            <BellRing />
-            到点就来提醒
-          </h3>
-          <p>约好时间，lulu 会在对话里提醒你。需要每天重复的事，也可以安排成定时任务。</p>
-        </article>
-        <article className="feature-story">
-          <div className="feature-illustration voice-illustration" aria-hidden="true">
-            <div className="voice-orb">
-              <Mic />
-            </div>
-            <div className="voice-wave">
-              {[8, 16, 10, 22, 32, 18, 26, 12, 34, 42, 25, 16, 28, 38, 22, 14, 30, 20, 12, 7].map(
-                (height, index) => (
-                  <i key={index} style={{ height }} />
-                ),
-              )}
-            </div>
-          </div>
-          <h3>
-            <AudioLines />
-            边走边聊
-          </h3>
-          <p>直接和 lulu 语音通话，或把一句话听写成草稿。通话时，交给它的工作也能在后台继续。</p>
-        </article>
-      </div>
-    </section>
-  );
-}
-
 export function LandingPage() {
+  const [mode, setMode] = useState<DemoMode>("standby");
   return (
     <div className="landing" id="top">
       <a className="skip-link" href="#main">
         跳到主要内容
       </a>
-      <header className="landing-nav">
+      <header className="landing-nav page-width">
         <Wordmark />
         <nav aria-label="主导航">
-          <a href="#demo">互动演示</a>
-          <a href="#features">产品特色</a>
+          <a href="#demo" onClick={() => setMode("memory")}>
+            互动演示
+          </a>
+          <a href="#capabilities">能力</a>
           <a href="#hosting">自托管</a>
         </nav>
-        <a className="source-link" href={repository}>
+        <a className="repo-link" href={repo}>
           <GitFork />
           GitHub
         </a>
       </header>
       <main id="main">
-        <section className="landing-hero" aria-labelledby="landing-title">
-          <div className="hero-inner">
+        <section className="sky-hero" aria-labelledby="hero-title">
+          <div className="sky-haze" aria-hidden="true" />
+          <div className="hero-layout page-width">
             <div className="hero-copy">
-              <p className="hero-kicker">
-                <span />
-                iOS 个人 AI 助手
+              <p className="platform-line">
+                <CloudSun />
+                iOS Personal Agent
               </p>
-              <h1 id="landing-title">
-                把对话，
-                <br />
-                带进生活。
+              <h1 id="hero-title">
+                <span>一方晴空</span>
+                <span>把交代的事办妥</span>
               </h1>
               <p className="hero-description">
-                把计划变成清单，把文件收进笔记。
-                <br />
-                下次打开 lulu，就从这里继续。
+                自托管的个人 Agent，记住你的习惯，到点自动开工，调用你接入的工具，再把做好的结果交回你手里。
               </p>
               <div className="hero-actions">
-                <a className="landing-btn solid-btn" href="#demo">
-                  <Compass />
-                  体验演示
-                </a>
-                <a className="landing-btn glass-btn" href="#hosting">
+                <a className="landing-btn primary-btn" href="#hosting">
                   <Server />
-                  自托管 lulu
+                  部署你的 Lulu
+                </a>
+                <a className="demo-link" href="#demo" onClick={() => setMode("memory")}>
+                  <CirclePlay />
+                  体验演示
                 </a>
               </div>
             </div>
-            <TripDemo />
+            <AgentDemo mode={mode} onMode={setMode} />
           </div>
         </section>
-        <Features />
-        <section className="landing-section workflow-section" aria-labelledby="workflow-title">
-          <div className="workflow-title">
-            <h2 id="workflow-title">
-              聊完之后，
-              <br />
-              东西都在哪儿？
-            </h2>
-            <p>你决定哪些结果值得留下。</p>
+        <section id="capabilities" className="capability-section page-width" aria-labelledby="cap-title">
+          <div className="cap-intro">
+            <div>
+              <p className="section-label">
+                <SlidersHorizontal />
+                Agent 能力
+              </p>
+              <h2 id="cap-title">从记在心里，到落回手里</h2>
+            </div>
+            <p>对话只是开头。lulu 能在后台继续推进，再把可查看、可操作的结果交给你。</p>
           </div>
-          <dl className="workflow-list">
-            <div>
-              <dt>
-                <MessageCircle />
-                对话
-              </dt>
-              <dd>lulu 把清单、小组件和文件做成卡片，先让你预览。</dd>
-            </div>
-            <div>
-              <dt>
-                <PanelsTopLeft />
-                视图
-              </dt>
-              <dd>把小组件加入视图，就能勾选待办、查看日程，或打开会随数据更新的交互页面。</dd>
-            </div>
-            <div>
-              <dt>
-                <NotebookPen />
-                笔记
-              </dt>
-              <dd>把文件收藏到笔记，和自己写下的记录放在一起，以后还能回来翻看。</dd>
-            </div>
-          </dl>
+          <div className="guide-fold">
+            {capabilities.map(({ icon: Icon, title, text }) => (
+              <article className="guide-panel" key={title}>
+                <span className="guide-icon">
+                  <Icon />
+                </span>
+                <h3>{title}</h3>
+                <p>{text}</p>
+              </article>
+            ))}
+          </div>
+          <p className="voice-line">
+            <AudioLines />
+            你也可以直接和 lulu 语音通话，通话时交代的工作能在后台继续。
+          </p>
         </section>
-        <section id="hosting" className="hosting-section" aria-labelledby="hosting-title">
-          <div className="hosting-inner">
+        <section id="hosting" className="hosting-section" aria-labelledby="host-title">
+          <div className="hosting-inner page-width">
             <div>
-              <span className="hosting-meta">
+              <p className="section-label">
                 <CodeXml />
                 MIT 开源项目
-              </span>
-              <h2 id="hosting-title">搭建自己的 lulu。</h2>
+              </p>
+              <h2 id="host-title">
+                跑在你自己的云上，
+                <br />
+                只服务你一个人
+              </h2>
+            </div>
+            <div className="hosting-details">
               <p>
-                在自己的 Cloudflare 账户部署服务，用 Xcode 构建 iOS 客户端。连接自己的模型，也可以通过 MCP
-                接入常用工具。
+                在自己的 Cloudflare 账户部署服务，配置模型凭证和访问保护。用 Xcode 构建 iOS 客户端，就能连上自己的
+                lulu。
               </p>
               <div className="hosting-actions">
-                <a className="landing-btn light-btn" href={setupGuide}>
+                <a className="landing-btn paper-btn" href={deployGuide}>
                   <BookOpen />
                   阅读部署指南
                 </a>
-                <a href={`${repository}#start-here`} className="hosting-text-link">
+                <a className="under-link" href={`${repo}#start-here`}>
                   查看构建步骤
                 </a>
-              </div>
-            </div>
-            <div className="hosting-notes">
-              <div>
-                <Server />
-                <p>
-                  <strong>为一个人运行</strong>
-                  <span>为 HTTP 和 WebSocket 配置访问保护，再连接自己的设备。</span>
-                </p>
-              </div>
-              <div>
-                <Plug />
-                <p>
-                  <strong>按需连接服务</strong>
-                  <span>模型、语音和沙箱等外部服务使用自己的凭证，费用由服务商收取。</span>
-                </p>
               </div>
             </div>
           </div>
         </section>
       </main>
-      <footer className="landing-footer">
+      <footer className="landing-footer page-width">
         <Wordmark />
         <nav aria-label="页脚导航">
-          <a href="/mcp">
-            <Plug />
-            管理 MCP 连接
-          </a>
-          <a href={`${repository}/blob/main/LICENSE`}>
-            <FileText />
-            MIT 许可
-          </a>
+          <a href="/mcp">管理 MCP 连接</a>
+          <a href={`${repo}/blob/main/LICENSE`}>MIT 许可</a>
         </nav>
       </footer>
     </div>
