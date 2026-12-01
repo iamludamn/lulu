@@ -2,13 +2,14 @@ import SwiftUI
 import LuluKit
 
 enum WallpaperTheme: String, CaseIterable, Identifiable {
-    case sky, dusk, mint, peach, graphite, aurora
+    case sky, linen, dusk, mint, peach, graphite, aurora
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .sky: "晴空"
+        case .linen: "素纸"
         case .dusk: "暮光"
         case .mint: "薄荷"
         case .peach: "蜜桃"
@@ -17,14 +18,13 @@ enum WallpaperTheme: String, CaseIterable, Identifiable {
         }
     }
 
-    var hasStars: Bool { self == .sky }
-
     func palette(dark: Bool) -> [Color] {
         (dark ? night : day).map { Color(red: Double($0 >> 16 & 0xFF) / 255, green: Double($0 >> 8 & 0xFF) / 255, blue: Double($0 & 0xFF) / 255) }
     }
 
     private var day: [UInt32] {
         switch self {
+        case .linen: [0xE4E4DC, 0xE9EAE2, 0xEBECE5, 0xEBECE4, 0xF3F3ED, 0xEEEFE8, 0xE9EBE3, 0xEFF0E9, 0xE9EBE4]
         case .sky: [0x4578B3, 0x5487BF, 0x4D80BD, 0x85B0DB, 0xB8D1EB, 0x8CB8E3, 0xBDCCDB, 0xCCD6E0, 0xADC4DE]
         case .dusk: [0x6A5AA8, 0x7B63B0, 0x8A6BB5, 0xB59AD0, 0xE3C3DE, 0xD7A9C8, 0xE6B9B5, 0xF1CBB8, 0xE0AFC0]
         case .mint: [0x2F8F83, 0x3A9C8E, 0x35958A, 0x7FCBBE, 0xBDE8DF, 0x8DD3C5, 0xB7D9D0, 0xCDE6DE, 0xA9D2C8]
@@ -36,6 +36,7 @@ enum WallpaperTheme: String, CaseIterable, Identifiable {
 
     private var night: [UInt32] {
         switch self {
+        case .linen: [0x202520, 0x242923, 0x222722, 0x1E231F, 0x252A25, 0x222721, 0x1B201C, 0x202520, 0x1D221E]
         case .sky: [0x080D1C, 0x0D1429, 0x0A0F24, 0x142140, 0x243357, 0x172445, 0x1F2133, 0x292B3D, 0x1A1F33]
         case .dusk: [0x120B26, 0x1A0F33, 0x160D2C, 0x2B1A4A, 0x45275F, 0x331E50, 0x2A1830, 0x3A2038, 0x2D1B3A]
         case .mint: [0x04161A, 0x061E22, 0x05191D, 0x0B3236, 0x14494B, 0x0D3A3C, 0x112A2A, 0x193535, 0x112E2E]
@@ -43,6 +44,22 @@ enum WallpaperTheme: String, CaseIterable, Identifiable {
         case .graphite: [0x0A0B0D, 0x0E1013, 0x0C0D10, 0x1A1D22, 0x262A31, 0x1E2127, 0x181A1E, 0x20232A, 0x1B1D22]
         case .aurora: [0x070C26, 0x0B1233, 0x0A0D2E, 0x0F3040, 0x16505A, 0x1E2A5A, 0x0F2A33, 0x173B44, 0x1A2650]
         }
+    }
+}
+
+struct NotePaper: View {
+    @AppStorage(AppPreferences.wallpaper) private var theme = WallpaperTheme.sky
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        let palette = theme.palette(dark: dark)
+        let paper = dark ? Color(white: 0.13) : .white
+        LinearGradient(colors: [
+            paper.mix(with: palette[1], by: dark ? 0.55 : 0.19),
+            paper.mix(with: palette[4], by: dark ? 0.30 : 0.09),
+            paper.mix(with: palette[7], by: dark ? 0.18 : 0.04)
+        ], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
 

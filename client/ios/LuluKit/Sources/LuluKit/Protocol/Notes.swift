@@ -30,6 +30,7 @@ public struct NoteRevision: Codable, Equatable, Sendable {
     public let revision: Int
     public let editedAt: Double
     public let updatedAt: Double
+    public let deleted: Bool?
     public let title: String
     public let blocks: [NotePayload.Block]
 
@@ -42,13 +43,15 @@ public struct NoteMutation: Codable, Sendable {
     public let baseRevision: Int
     public let editedAt: Double
     public let content: NotePayload
+    public let deleted: Bool?
 
-    public init(id: UUID, requestId: UUID, baseRevision: Int, editedAt: Double, content: NotePayload) {
+    public init(id: UUID, requestId: UUID, baseRevision: Int, editedAt: Double, content: NotePayload, deleted: Bool? = nil) {
         self.id = id
         self.requestId = requestId
         self.baseRevision = baseRevision
         self.editedAt = editedAt
         self.content = content
+        self.deleted = deleted
     }
 }
 

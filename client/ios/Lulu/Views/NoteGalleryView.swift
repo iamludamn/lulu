@@ -64,6 +64,7 @@ struct NoteGalleryView: View {
     let onOpenNote: (UUID) -> Void
     let newNote: () -> Void
     let onDropFile: (String) -> Void
+    @State private var deletion: Note?
     @State private var query = ""
     @State private var previewFile: NoteFile?
     @Environment(\.topInset) private var topInset
@@ -90,7 +91,7 @@ struct NoteGalleryView: View {
         if !pinned.isEmpty { groups.insert((key: "置顶", value: pinned), at: 0) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("笔记")
+                Text("片刻思绪")
                     .font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
                 if let error = noteStore.syncError {
@@ -175,6 +176,7 @@ struct NoteGalleryView: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 7)
         }
+        .modifier(NoteDeletionAlert(note: $deletion, store: noteStore))
         .refreshable { await noteStore.retrySync() }
         .sheet(item: $previewFile) { NoteMockFileSheet(file: $0, botId: botId, api: api) }
         .tint(.primary)
@@ -195,7 +197,7 @@ struct NoteGalleryView: View {
         }
         .frame(height: 102)
         .frame(maxWidth: .infinity)
-        .background(Color.paper)
+        .background { NotePaper() }
         .clipShape(thumbnailShape)
         .overlay(thumbnailShape.strokeBorder(.primary.opacity(0.09)))
         .accessibilityHidden(true)
@@ -238,7 +240,10 @@ struct NoteGalleryView: View {
         case .note(let note):
             Button { onOpenNote(note.id) } label: { galleryCard(entry) }
                 .buttonStyle(.plain)
-                .contextMenu { pinButton(entry) }
+                .contextMenu {
+                    pinButton(entry)
+                    Button("删除笔记", systemImage: "trash", role: .destructive) { deletion = note }
+                }
         case .file(let file):
             let source = "gallery-asset-\(file.id)"
             Button {
@@ -292,6 +297,23 @@ struct NoteGalleryView: View {
             return date.formatted(.dateTime.month().day().locale(locale))
         }
         return date.formatted(.dateTime.year().month().day().locale(locale))
+    }
+}
+
+private struct NoteDeletionAlert: ViewModifier {
+    @Binding var note: Note?
+    let store: NoteStore
+
+    func body(content: Content) -> some View {
+        content.alert("删除笔记？", isPresented: Binding(
+            get: { note != nil },
+            set: { if !$0 { note = nil } }
+        ), presenting: note) { selected in
+            Button("删除", role: .destructive) { store.delete(selected.id) }
+            Button("取消", role: .cancel) {}
+        } message: { selected in
+            Text("“\(selected.displayTitle)”将从所有同步设备中删除。")
+        }
     }
 }
 
@@ -364,11 +386,15 @@ struct NoteDetailView: View {
     @State private var showsFiles = false
     @State private var importsFile = false
     @State private var showsConflict = false
+    @State private var deletion: Note?
     @State private var downloads = ArtifactDownloads()
     @State private var previewDocument: ArtifactAddress?
     @State private var previewFile: DownloadedArtifact?
     @State private var previewURL: URL?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
+
+    private var typography: NoteTypography { NoteTypography(category: UIContentSizeCategory(typeSize)) }
 
     private struct ParagraphEdit {
         let id = UUID()
@@ -437,7 +463,7 @@ struct NoteDetailView: View {
                 .frame(maxWidth: 660)
                 .frame(maxWidth: .infinity)
         }
-        .background(Color.paper.ignoresSafeArea())
+        .background { Color.paper.ignoresSafeArea() }
         .toolbarVisibility(.visible, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -449,8 +475,18 @@ struct NoteDetailView: View {
                     }
                     .accessibilityLabel("完成编辑")
                 }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("更多操作", systemImage: "ellipsis") {
+                        Button("删除笔记", systemImage: "trash", role: .destructive) {
+                            cancelVoice()
+                            deletion = note
+                        }
+                    }
+                }
             }
         }
+        .modifier(NoteDeletionAlert(note: $deletion, store: noteStore))
         .onChange(of: note.payload) { _, _ in
             if let editing, !isCurrent(editing) { self.editing = nil }
         }
@@ -563,18 +599,18 @@ struct NoteDetailView: View {
             Form {
                 if let cloud = noteStore.conflicts[note.id] {
                     Section {
-                        LabeledContent("云端版本", value: cloud.displayTitle)
+                        LabeledContent("云端版本", value: cloud.deleted == true ? "已删除" : cloud.displayTitle)
                         if !cloud.body.isEmpty {
                             Text(cloud.body).lineLimit(4).foregroundStyle(.secondary)
                         }
                     }
                     Section {
-                        Button("采用云端版", role: .destructive) { resolveConflict(keepCopy: false) }
+                        Button(cloud.deleted == true ? "接受删除" : "采用云端版", role: .destructive) { resolveConflict(keepCopy: false) }
                         Button("存为副本") { resolveConflict(keepCopy: true) }
                     } footer: {
                         Text(uploading || attachmentError != nil
                              ? "请先处理正在上传的附件。"
-                             : "存为副本会保留这台设备上的编辑，并将原笔记恢复为云端版。")
+                             : cloud.deleted == true ? "存为副本会将这台设备上的编辑保存为一条新笔记。" : "存为副本会保留这台设备上的编辑，并将原笔记恢复为云端版。")
                     }
                     .disabled(uploading || attachmentError != nil)
                     if let error = noteStore.syncError {
@@ -813,12 +849,12 @@ struct NoteDetailView: View {
                                 let target = NSRange(location: offset + marker.location, length: 1)
                                 writeSource((full as NSString).replacingCharacters(in: target, with: done ? " " : "x"), to: block.id)
                             }
-                            MarkdownText(text: "", section: .paragraph(text.isEmpty ? " " : text))
+                            MarkdownText(text: "", section: .paragraph(text.isEmpty ? " " : text), noteTypography: typography)
                                 .modifier(NoteEditTarget { beginEditing(block, in: blockText(block), range: range) })
                         }
                         .padding(.leading, CGFloat(depth) * 16)
                     } else {
-                        MarkdownText(text: "", section: section.content)
+                        MarkdownText(text: "", section: section.content, noteTypography: typography)
                             .modifier(NoteEditTarget { beginEditing(block, in: blockText(block), range: range) })
                     }
                 }
@@ -866,10 +902,12 @@ struct NoteDetailView: View {
                 let after = raw.substring(from: NSMaxRange(point.range))
                 let preview = Text(partial).foregroundColor(.secondary)
                 Text("\(before)\(preview)\(after)")
+                    .font(Font(typography.font()))
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let prompt = note.blocks.isEmpty || (note.blocks.count == 1 && note.blocks.first?.id == block.id)
                 Text(prompt ? "开始记录…" : " ")
+                    .font(Font(typography.font()))
                     .foregroundStyle(.secondary)
                     .frame(minHeight: 22)
                     .accessibilityLabel(prompt ? "笔记正文" : "笔记末尾")

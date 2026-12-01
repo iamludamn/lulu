@@ -75,25 +75,36 @@ struct InspectorView: View {
     }
 
     private var wallpaperPicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
-                ForEach(WallpaperTheme.allCases) { theme in
-                    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    Button { wallpaper = theme } label: {
-                        VStack(spacing: 6) {
-                            WallpaperMesh(theme: theme)
-                                .frame(width: 64, height: 88)
-                                .clipShape(shape)
-                                .overlay { shape.strokeBorder(wallpaper == theme ? Color.accentColor : .clear, lineWidth: 2.5) }
-                            Text(theme.title).font(.caption).foregroundStyle(wallpaper == theme ? .primary : .secondary)
-                        }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 12)], spacing: 12) {
+            ForEach(WallpaperTheme.allCases) { theme in
+                let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                let selected = wallpaper == theme
+                Button { wallpaper = theme } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        WallpaperMesh(theme: theme)
+                            .frame(height: 54)
+                            .clipShape(shape)
+                            .overlay { shape.strokeBorder(.primary.opacity(0.12)) }
+                            .overlay(alignment: .bottomTrailing) {
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, .black)
+                                        .padding(6)
+                                }
+                            }
+                        Text(theme.title)
+                            .font(.caption.weight(selected ? .bold : .regular))
                     }
-                    .buttonStyle(.plain)
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(theme.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            .padding(.vertical, 6)
         }
-        .contentMargins(.horizontal, 20, for: .scrollContent)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .sensoryFeedback(.selection, trigger: wallpaper)
     }
 

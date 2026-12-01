@@ -154,6 +154,7 @@ struct MarkdownText: View, Equatable {
     var document = false
     var airy = false
     var section: MarkdownBlock.Content? = nil
+    var noteTypography: NoteTypography? = nil
 
     var body: some View {
         if selectable {
@@ -191,13 +192,19 @@ struct MarkdownText: View, Equatable {
         }
     }
 
+    private func inline(_ source: String, style: UIFont.TextStyle = .body, bold: Bool = false) -> Text {
+        var text = markdownInline(source)
+        noteTypography?.apply(to: &text, style: style, bold: bold)
+        return Text(text)
+    }
+
     @ViewBuilder
     private func view(_ block: Block) -> some View {
         switch block {
         case .paragraph(let text):
-            Text(markdownInline(text))
+            inline(text)
         case .heading(let level, let text):
-            Text(markdownInline(text)).font(headingFont(level))
+            inline(text, style: level <= 2 ? .title3 : .headline, bold: true).font(headingFont(level))
         case .item(let marker, let depth, let text, let checked):
             HStack(alignment: .firstTextBaseline, spacing: document ? 10 : 6) {
                 if let checked {
@@ -207,13 +214,13 @@ struct MarkdownText: View, Equatable {
                 } else {
                     Text(marker).monospacedDigit().foregroundStyle(.secondary)
                 }
-                Text(markdownInline(text))
+                inline(text)
             }
             .padding(.leading, CGFloat(depth) * (document ? 22 : 16))
         case .quote(let text):
             HStack(spacing: document ? 14 : 8) {
                 Capsule().fill(document ? AnyShapeStyle(Color.accentColor.opacity(0.6)) : AnyShapeStyle(.tertiary)).frame(width: 3)
-                Text(markdownInline(text)).foregroundStyle(.secondary).italic(document)
+                inline(text).foregroundStyle(.secondary).italic(document)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .rule:
@@ -226,7 +233,7 @@ struct MarkdownText: View, Equatable {
                     ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                Text(markdownInline(cell)).fontWeight(index == 0 ? .semibold : .regular)
+                                inline(cell, style: .subheadline, bold: index == 0).fontWeight(index == 0 ? .semibold : .regular)
                             }
                         }
                         if index == 0 { Divider().gridCellColumns(max(row.count, 1)) }
